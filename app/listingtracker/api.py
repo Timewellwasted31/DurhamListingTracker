@@ -133,8 +133,9 @@ def list_listings(_=Depends(verify_api_key)):
         get_price_histories,
     )
     from listingtracker.pricehistory import last_purchase, own_sale
-    from listingtracker import purchaseprice
+    from listingtracker import lastcheck, purchaseprice
 
+    changes_at, changed = lastcheck.load()
     snapshots = get_all_latest_snapshots()
     images = get_first_image_urls()
     sales = get_past_sales()
@@ -151,8 +152,12 @@ def list_listings(_=Depends(verify_api_key)):
         card = _summary(lst, snap, images.get(lst.id), bought, est,
                         own_sale(sales.get(lst.id, []), list_dates.get(lst.id), snap.status) if snap else None)
         card.update(_compact(_money(snap, cfg)))
+        change = changed.get(lst.id)
+        if change:  # what the last check found: {"rank", "label", "changes"}
+            card["change"] = {"rank": lastcheck.rank(change), "label": lastcheck.label(change),
+                              "changes": change.get("changes") or []}
         cards.append(card)
-    return {"listings": cards, "buyer": _buyer_summary(cfg, profile)}
+    return {"listings": cards, "buyer": _buyer_summary(cfg, profile), "changes_at": changes_at}
 
 
 def _buyer():

@@ -225,6 +225,11 @@ body {
 .badge.for-sale { background: rgba(76,175,80,.15); color: var(--green); }
 .badge.sold { background: rgba(239,83,80,.15); color: var(--red); }
 .badge.conditional { background: rgba(255,152,0,.15); color: var(--orange); }
+.badge.changed { background: rgba(255,167,38,.18); color: var(--orange); }
+/* What the last check found, under the price */
+.card-change { font-size: 12px; color: var(--orange); margin-top: 6px; }
+/* Above the list in the Changes and Sold sorts */
+.sort-note { font-size: 13px; color: var(--text2); padding: 4px 4px 10px; }
 
 /* ---------- Detail overlay ---------- */
 .detail-overlay {
@@ -599,6 +604,8 @@ body {
       <div class="header-actions">
         <select class="sort-select" id="sortSelect" onchange="changeSort()">
           <option value="date">Newest</option>
+          <option value="changes">Changes first</option>
+          <option value="sold">Sold</option>
           <option value="price">Price: Low</option>
           <option value="price_desc">Price: High</option>
           <option value="monthly">Monthly cost</option>
@@ -654,6 +661,7 @@ let serverUrl = '';
 let apiKey = '';
 let listings = [];  // every active listing, as the server sent it; filtering and sorting happen here
 let buyer = {};    // the desktop's active buyer profile, for the qualification filter
+let changesAt = null;  // when the last check that found the listings' changes finished
 // qual: null (all), 'yes' (qualifies), 'no' (doesn't), 'pos' (power of sale)
 const currentFilter = { city: null, qual: null, favOnly: false, sort: 'date' };
 let currentDetailId = null;
@@ -815,7 +823,7 @@ async function connect() {
   saveCredentials();
   $('loginScreen').style.display = 'none';
   $('mainApp').style.display = 'block';
-  setListings(data.listings, data.buyer);
+  setListings(data.listings, data.buyer, data.changes_at);
   pollJobs();
 }
 
@@ -904,7 +912,7 @@ async function loadListings(quiet) {
   if (!quiet) container.innerHTML = '<div class="loading"><div class="spinner"></div> Loading listings...</div>';
   try {
     const data = await apiFetch('/api/listings');
-    setListings(data.listings, data.buyer);
+    setListings(data.listings, data.buyer, data.changes_at);
   } catch(e) {
     if (e.status === 401) { showLogin('This server no longer accepts the saved key. Pair again.'); return; }
     if (!quiet || !listings.length) container.innerHTML = errorState('Failed to load listings', 'loadListings()');
@@ -916,9 +924,10 @@ function refreshListings() {
   pollJobs();
 }
 
-function setListings(all, buyerInfo) {
+function setListings(all, buyerInfo, checkedAt) {
   listings = all;
   buyer = buyerInfo || {};
+  changesAt = checkedAt || null;
   // A filter left pointing at a city or group that no longer has listings would show nothing
   if (currentFilter.city && !listings.some(l => (l.city || 'Unknown') === currentFilter.city)) currentFilter.city = null;
   if (!buyer.can_qualify && (currentFilter.qual === 'yes' || currentFilter.qual === 'no')) currentFilter.qual = null;
@@ -986,23 +995,47 @@ function renderChips() {
   $('qualFilters').style.display = chips.length > 1 ? '' : 'none';
 }
 
+const isSold = l => l.status === 'SOLD' || l.status === 'SOLD_CONDITIONAL';
+const newest = (a, b) => (b.date_added || '').localeCompare(a.date_added || '');
 const SORTS = {
-  date: (a, b) => (b.date_added || '').localeCompare(a.date_added || ''),
+  date: newest,
+  // What the last check found first (sold or off the market, then price changes, then the rest)
+  changes: (a, b) => (a.change ? a.change.rank : 9) - (b.change ? b.change.rank : 9) || newest(a, b),
+  // Sold first, the latest sale at the top
+  sold: (a, b) => isSold(b) - isSold(a)
+    || ((b.sold && b.sold[0]) || '').localeCompare((a.sold && a.sold[0]) || '') || newest(a, b),
   price: (a, b) => (a.price || Infinity) - (b.price || Infinity),
   price_desc: (a, b) => (b.price || 0) - (a.price || 0),
   monthly: (a, b) => (a.monthly || Infinity) - (b.monthly || Infinity),
   city: (a, b) => (a.city || '').localeCompare(b.city || ''),
 };
 
+// Sorting by price or monthly cost is for homes one can buy: sold ones are left out
+const HIDES_SOLD = new Set(['price', 'price_desc', 'monthly']);
+
 function visibleListings() {
+  const hideSold = HIDES_SOLD.has(currentFilter.sort);
   return listings
-    .filter(l => passesFav(l) && passesCity(l) && passesQual(l))
+    .filter(l => passesFav(l) && passesCity(l) && passesQual(l) && !(hideSold && isSold(l)))
     .sort(SORTS[currentFilter.sort] || SORTS.date);
 }
 
 function qualBadge(l) {
   if (l.qualifies === true) return '<span class="badge qualifies">Qualifies</span>';
   if (l.qualifies === false) return '<span class="badge no-qualify">Doesn\'t qualify</span>';
+  return '';
+}
+
+function sortNote(shown) {
+  if (currentFilter.sort === 'changes') {
+    const n = shown.filter(l => l.change).length;
+    const when = changesAt ? ` (${formatDate(changesAt)} ${new Date(changesAt).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })})` : '';
+    return `<div class="sort-note">${n ? `${n} changed in the last check${when}` : `No changes in the last check${when}`}</div>`;
+  }
+  if (currentFilter.sort === 'sold') {
+    const n = shown.filter(isSold).length;
+    return `<div class="sort-note">${n ? `${n} sold, the latest sale first` : 'No sold listings'}</div>`;
+  }
   return '';
 }
 
@@ -1014,7 +1047,7 @@ function renderListings() {
     return;
   }
 
-  container.innerHTML = shown.map(l => {
+  container.innerHTML = sortNote(shown) + shown.map(l => {
     const st = statusInfo(l.status);
     const meta = [l.beds && l.beds + ' bd', l.baths && l.baths + ' ba', l.sqft && l.sqft.toLocaleString() + ' sqft',
                   l.monthly && formatPrice(l.monthly) + '/mo']
@@ -1035,7 +1068,9 @@ function renderListings() {
           <div class="card-price ${st.sold ? 'sold' : ''}">${l.sold
             ? formatPrice(l.sold[1]) + `<span class="bought">Sold ${formatDate(l.sold[0])}</span>`
             : (l.price ? formatPrice(l.price) : 'No price') + boughtTag(l.bought, l.bought_est)}</div>
+          ${l.change && l.change.changes.length ? `<div class="card-change">${l.change.changes.map(escHtml).join('<br>')}</div>` : ''}
           <div class="card-badges">
+            ${l.change ? `<span class="badge changed">${l.change.label === 'NEW' ? 'New' : 'Changed'}</span>` : ''}
             <span class="badge ${st.cls}">${st.label}</span>
             ${qualBadge(l)}
             ${l.pos ? '<span class="badge pos">Power of sale</span>' : ''}

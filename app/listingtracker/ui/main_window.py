@@ -36,6 +36,7 @@ from listingtracker.finance import (
 )
 from listingtracker.fetcher import get_adapter_for_url, fetch_all, search_and_discover, enrich_listing
 from listingtracker.diffing import diff_snapshots, sort_changes
+from listingtracker import lastcheck
 from listingtracker.profiles import (
     BuyerProfile, save_profile, load_profile, list_profiles,
     delete_profile, get_active_profile_name, set_active_profile_name,
@@ -553,6 +554,8 @@ class MainWindow(QMainWindow):
         self._op_start_time: float = 0.0
         self._op_progress_text: str = ""
         self._search_added = 0  # new listings the running Auto-Search added
+        self._search_new_ids: list[int] = []  # and their ids
+        self._last_changes: dict[int, dict] = {}  # what the last check found (see lastcheck)
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._update_elapsed)
@@ -804,6 +807,8 @@ class MainWindow(QMainWindow):
         self.sort_combo = QComboBox()
         self.sort_combo.addItems([
             "Default",
+            "Changes first",
+            "Sold (newest sale first)",
             "Price (low-high)",
             "Price (high-low)",
             "Sqft (low-high)",
@@ -1126,6 +1131,7 @@ class MainWindow(QMainWindow):
         from listingtracker.fetcher import resolve_city
         self._listings_cache = get_all_listings(active_only=False)
         self._listing_snapshots = get_all_latest_snapshots()
+        _, self._last_changes = lastcheck.load()
         needs_update = []
         for listing in self._listings_cache:
             resolved = resolve_city(listing.city, listing.url)
@@ -1146,6 +1152,9 @@ class MainWindow(QMainWindow):
         qualifies_only = self.filter_qualifies.isChecked()
         cfg = self.finance_cfg
         profile = self._active_profile
+        changed = self._last_changes
+        # Sorting by price, size, monthly cost or value is for homes one can buy: sold ones are left out
+        by_value = sort_mode.split(" (")[0] in ("Price", "Sqft", "Monthly", "Value Score")
 
         # First pass: collect filtered listings with their metadata
         filtered: list[tuple[Listing, Optional[Snapshot], str, float, float]] = []
@@ -1188,6 +1197,9 @@ class MainWindow(QMainWindow):
             if profile and profile.show_buffer_listings and listing_class == "over":
                 continue
 
+            if by_value and snap and lastcheck.is_sold(snap.status):
+                continue
+
             filtered.append((listing, snap, listing_class, mcc, vscore))
 
         # Sort key based on dropdown selection
@@ -1208,12 +1220,32 @@ class MainWindow(QMainWindow):
                 return (has_val, -val)
             return (has_val, val)
 
-        if sort_mode != "Default":
+        if by_value:
             filtered.sort(key=_sort_key)
 
-        # Group by city, ordered by profile priority then alphabetical
+        # "Changes first" and "Sold" put those listings in a group of their own at the top
+        lead_title, lead = None, []
+        if sort_mode == "Changes first":
+            lead = sorted((x for x in filtered if x[0].id in changed),
+                          key=lambda x: lastcheck.rank(changed[x[0].id]))
+            lead_title = "Changed in the last check" if lead else "No changes in the last check"
+        elif sort_mode.startswith("Sold"):
+            from listingtracker.db import get_past_sales, get_price_histories
+            from listingtracker.pricehistory import own_sale
+            sales, histories = get_past_sales(), get_price_histories()
+
+            def _sold_on(x) -> str:
+                sale = own_sale(sales.get(x[0].id, []), (histories.get(x[0].id) or (None,))[0],
+                                x[1].status)
+                return sale[0] if sale else ""
+            lead = sorted((x for x in filtered if x[1] and lastcheck.is_sold(x[1].status)),
+                          key=_sold_on, reverse=True)
+            lead_title = "Sold" if lead else "No sold listings"
+        lead_ids = {x[0].id for x in lead}
+
+        # Group the rest by city, ordered by profile priority then alphabetical
         city_groups: dict[str, list[tuple[Listing, Optional[Snapshot], str, float, float]]] = {}
-        for listing, snap, lc, mcc, vs in filtered:
+        for listing, snap, lc, mcc, vs in (x for x in filtered if x[0].id not in lead_ids):
             city = listing.city.strip().title() if listing.city else "Unknown"
             city_groups.setdefault(city, []).append((listing, snap, lc, mcc, vs))
 
@@ -1228,21 +1260,22 @@ class MainWindow(QMainWindow):
             except ValueError:
                 return (1, 0, city_name)
         sorted_cities = sorted(city_groups.keys(), key=city_sort_key)
+        groups = [(city, city_groups[city]) for city in sorted_cities]
+        if lead_title:
+            groups.insert(0, (lead_title, lead))
 
         count = 0
         first_listing_row = None
-        for city in sorted_cities:
-            group = city_groups[city]
-
-            # City header
+        for city, group in groups:
+            # City header (or the changed / sold group's)
             header = QListWidgetItem()
             n = len(group)
-            header.setText(f"{city}  ({n})")
+            header.setText(f"{city}  ({n})" if n else city)
             header.setData(Qt.ItemDataRole.UserRole, None)
             header.setFlags(Qt.ItemFlag.NoItemFlags)
             header.setSizeHint(QSize(280, 26))
             header.setBackground(QColor("#1a1a2e"))
-            header.setForeground(QColor("#81d4fa"))
+            header.setForeground(QColor("#ffa726" if city == lead_title else "#81d4fa"))
             font = header.font()
             font.setBold(True)
             font.setPointSize(10)
@@ -1286,6 +1319,11 @@ class MainWindow(QMainWindow):
 
                 if listing_class == "buffer":
                     line2_parts.append("WATCHING")
+
+                change = changed.get(listing.id)
+                if change:
+                    line2_parts.insert(0, lastcheck.label(change))
+                    item.setToolTip("\n".join(change.get("changes") or ["New listing from the search"]))
 
                 if snap and snap.power_of_sale:
                     line2_parts.append("POS")
@@ -1645,6 +1683,12 @@ class MainWindow(QMainWindow):
             f"Last refresh: {datetime.now().strftime('%H:%M:%S')}"
         )
 
+        # Kept for the "Changes first" sort, here and on the phone (not for a single added listing)
+        job = operations.status()["running"]
+        if job in ("recheck", "search"):
+            lastcheck.save(changes, self._search_new_ids if job == "search" else (), job,
+                           stopped_early=getattr(self._worker, "_cancelled", False))
+
         removed = cleanup_bad_listings(after_fetch=True)
         msg = f"Done — {len(snapshots)} fetched, {len(changes)} changes  [{elapsed}]"
         if removed:
@@ -1840,6 +1884,7 @@ class MainWindow(QMainWindow):
         added = len(new_listings)
 
         self._search_added = added
+        self._search_new_ids = [lst.id for lst in new_listings]
         if added > 0:
             operations.progress(0, added, f"Found {added} new listings; getting their details")
             elapsed = self._format_elapsed()
