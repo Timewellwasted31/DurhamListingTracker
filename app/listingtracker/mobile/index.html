@@ -573,6 +573,60 @@ body {
   display: none;
 }
 .pull-indicator.visible { display: block; }
+
+/* ---------- Listing tabs (as on the desktop) ---------- */
+.tab-bar {
+  display: flex; gap: 6px; overflow-x: auto; margin: 18px -16px 0; padding: 0 16px 2px;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.tab-bar::-webkit-scrollbar { display: none; }
+.tab-btn {
+  flex: none; padding: 8px 14px; border-radius: 18px; font-size: 13px; font-weight: 600;
+  background: var(--surface2); color: var(--text2); border: 1px solid var(--border);
+}
+.tab-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.tab-body { min-height: 120px; }
+.tab-body > .info-grid:first-child { margin-top: 12px; }
+.info-value.yes { color: var(--green); }
+.info-value.no { color: var(--red); }
+.info-value.warn { color: var(--orange); }
+.tab-head { font-size: 14px; font-weight: 700; color: #81d4fa; margin: 16px 0 8px; }
+.tab-line { font-size: 13px; margin: 6px 0; line-height: 1.45; }
+.tab-line.below { color: var(--green); }
+.tab-line.above { color: var(--red); }
+.tab-line.at { color: var(--text2); }
+.tab-line.advice { color: var(--orange); }
+.value-score { font-size: 30px; font-weight: 800; text-align: center; margin: 14px 0 4px; }
+.value-score.good { color: var(--green); } .value-score.ok { color: var(--orange); } .value-score.poor { color: var(--red); }
+.vbar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: var(--text2); }
+.vbar .name { width: 118px; flex: none; }
+.vbar .track { flex: 1; height: 12px; background: var(--surface); border-radius: 3px; overflow: hidden; }
+.vbar .fill { height: 100%; border-radius: 3px; }
+.vbar .num { width: 28px; text-align: right; font-weight: 700; }
+.good-bg { background: var(--green); } .ok-bg { background: var(--orange); } .poor-bg { background: var(--red); }
+.good-fg { color: var(--green); } .ok-fg { color: var(--orange); } .poor-fg { color: var(--red); }
+.slider-row { display: flex; align-items: center; gap: 10px; }
+.slider-row input[type=range] { flex: 1; accent-color: #81d4fa; }
+.slider-row .amount { font-weight: 700; min-width: 92px; text-align: right; }
+.slider-row input[type=number] {
+  width: 62px; padding: 6px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface2); color: var(--text); font-weight: 700; text-align: center;
+}
+.suggest-btn {
+  margin-top: 8px; padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;
+  background: #2d4a1e; color: #a5d6a7; border: 1px solid #4caf50;
+}
+.fig-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+.fig-table td { padding: 5px 0; border-bottom: 1px solid var(--border); }
+.fig-table td:last-child { text-align: right; font-weight: 700; }
+.fig-table td.key { color: var(--text2); font-size: 13px; }
+.fig-table tr.total td:last-child { color: #81d4fa; font-size: 15px; }
+.commute-map {
+  position: relative; height: 260px; margin-top: 12px; border-radius: 10px; overflow: hidden;
+  background: #1b1b1b; border: 1px solid var(--border);
+}
+.commute-map img { position: absolute; width: 256px; height: 256px; filter: invert(1) hue-rotate(180deg) brightness(.85); }
+.commute-map svg { position: absolute; left: 0; top: 0; }
 </style>
 </head>
 <body>
@@ -1204,18 +1258,9 @@ function renderDetail() {
     ['Sqft', sqftRange],
     ['Maintenance', snap.maintenance_fee && '$' + snap.maintenance_fee.toLocaleString() + '/mo'],
     ['Taxes', snap.taxes_annual && '$' + snap.taxes_annual.toLocaleString() + '/yr'],
-    ['Parking', snap.parking],
-    ['Locker', snap.locker],
-    ['Balcony', snap.balcony],
-    ['Exposure', snap.exposure],
     ['Type', snap.property_type],
-    ['Year Built', snap.year_built],
-    ['Laundry', snap.ensuite_laundry],
-    ['Outdoor', snap.outdoor_space],
-    ['Possession', snap.possession_date],
     ['Listed', formatDate(d.list_date)],
     ['Sold', d.sold && formatDate(d.sold[0])],
-    ['Days on Market', d.days_on_market],
     ['Broker', snap.broker],
     ['Site Estimate', snap.site_estimate && formatPrice(snap.site_estimate)],
   ].filter(([, value]) => value != null && value !== '');
@@ -1252,12 +1297,6 @@ function renderDetail() {
   const historyHtml = renderPriceHistory(d.price_history || []) + renderPastSales(d.past_sales || []);
   const forecastHtml = renderForecast(d.next_drop);
 
-  const feeHtml = snap.fee_includes ? `
-    <div class="section-title">Fee Includes</div>
-    <div class="info-item" style="margin-bottom:12px">
-      <div class="info-value" style="font-size:13px; font-weight:400; line-height:1.5">${escHtml(snap.fee_includes)}</div>
-    </div>` : '';
-
   const place = [d.city, d.neighbourhood, d.building_name].filter(Boolean).map(escHtml).join(' &middot; ');
 
   $('detailContent').innerHTML = `
@@ -1275,19 +1314,294 @@ function renderDetail() {
 
       <div class="info-grid" style="margin-top:16px">${infoHtml}</div>
 
-      ${renderAffordability(d.affordability)}
-      ${renderBuildingSales(d.building_sales)}
+      <div class="tab-bar" id="tabBar"></div>
+      <div class="tab-body" id="tabBody"></div>
+
       ${peerHtml}
       ${forecastHtml}
       ${historyHtml}
-      ${feeHtml}
-
-      ${d.favorited ? '<div id="compSection"></div>' : ''}
 
       <a class="detail-link" href="${escHtml(d.url)}" target="_blank" rel="noopener">View on ${escHtml(d.site)}</a>
     </div>`;
 
-  if (d.favorited) loadComparables(d.id);
+  renderTabs();
+}
+
+// ------ Listing tabs: the desktop's tabs, worked out by the computer (detailtabs.py) ------
+let detailTab = 'highlights';  // kept from listing to listing, like a chosen sort
+
+function detailTabs(d) {
+  const t = d.tabs || {};
+  const price = d.snapshot && d.snapshot.list_price;
+  return [
+    ['highlights', 'Highlights', !!t.highlights],
+    ['utilities', 'Utilities & Inclusions', !!t.utilities],
+    ['budget', 'Budget', !!t.budget],
+    ['value', 'Value', !!t.value],
+    ['offer', 'Offer', !!t.offer],
+    ['comparables', 'Comparables', !!(d.favorited && price)],
+    ['building', 'Building Sales', !!d.building_sales],
+    ['commute', 'Commute', true],
+  ].filter(([, , shown]) => shown);
+}
+
+function renderTabs() {
+  const d = detailData;
+  const tabs = detailTabs(d);
+  if (!tabs.some(([key]) => key === detailTab)) detailTab = tabs[0][0];
+  $('tabBar').innerHTML = tabs.map(([key, label]) =>
+    `<button class="tab-btn${key === detailTab ? ' active' : ''}" onclick="showTab('${key}')">${escHtml(label)}</button>`).join('');
+  const body = $('tabBody');
+  const t = d.tabs || {};
+  switch (detailTab) {
+    case 'highlights': body.innerHTML = pairGrid(t.highlights); break;
+    case 'utilities': body.innerHTML = pairGrid(t.utilities) + (t.fee_includes
+      ? `<div class="afford-note">Fee includes: ${escHtml(t.fee_includes)}</div>` : ''); break;
+    case 'budget': body.innerHTML = pairGrid(t.budget) + renderBudgetTarget(t.budget_target)
+      + renderAffordability(d.affordability); break;
+    case 'value': body.innerHTML = renderValue(t.value); break;
+    case 'offer': body.innerHTML = renderOffer(t.offer); break;
+    case 'comparables': body.innerHTML = '<div id="compSection"></div>'; loadComparables(d.id); break;
+    case 'building': body.innerHTML = renderBuildingSales(d.building_sales); break;
+    case 'commute': body.innerHTML = '<div id="commuteSection"></div>'; loadCommute(d.id); break;
+  }
+  const active = $('tabBar').querySelector('.active');
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function showTab(key) {
+  detailTab = key;
+  renderTabs();
+}
+
+// [[label, value]] as the two-column grid; Included / Not Included in green / red
+function pairGrid(pairs) {
+  if (!pairs || !pairs.length) return '';
+  return `<div class="info-grid">${pairs.map(([label, value]) => {
+    const cls = value === 'Included' ? ' yes' : value === 'Not Included' ? ' no' : '';
+    return `<div class="info-item"><div class="info-label">${escHtml(label)}</div><div class="info-value${cls}">${escHtml(value)}</div></div>`;
+  }).join('')}</div>`;
+}
+
+function renderBudgetTarget(b) {
+  if (!b) return '';
+  const items = [];
+  if (b.monthly != null) {
+    const diff = b.monthly - b.target;
+    items.push(['Current vs Budget', `${formatPrice(Math.abs(diff))}/mo ${diff <= 0 ? 'under' : 'over'} budget`, diff <= 0 ? 'yes' : 'no']);
+  }
+  if (b.down_payment != null) items.push(['Down Payment Needed',
+    `${formatPrice(b.down_payment)} (${Math.round(b.down_payment_pct)}%)`, b.down_payment_enough ? 'yes' : 'no']);
+  if (b.price_target) {
+    const ask = detailData.snapshot.list_price;
+    items.push(['Price Target', `${formatPrice(b.price_target)} (&minus;${formatPrice(ask - b.price_target)})`, 'warn']);
+  }
+  return `<div class="tab-head">Monthly Budget Target: ${formatPrice(b.target)}/mo</div>
+    <div class="info-grid" style="margin-top:0">${items.map(([label, value, cls]) =>
+      `<div class="info-item"><div class="info-label">${label}</div><div class="info-value ${cls}">${value}</div></div>`).join('')}</div>`;
+}
+
+const grade = score => score >= 60 ? 'good' : score >= 40 ? 'ok' : 'poor';
+
+function renderValue(v) {
+  if (!v) return '';
+  const bars = v.components.map(([name, score, weight]) => {
+    const s = Math.max(0, Math.min(100, score));
+    return `<div class="vbar"><div class="name">${escHtml(name)} (${Math.round(weight * 100)}%)</div>
+      <div class="track"><div class="fill ${grade(s)}-bg" style="width:${s}%"></div></div>
+      <div class="num ${grade(s)}-fg">${Math.round(score)}</div></div>`;
+  }).join('');
+  return `<div class="value-score ${grade(v.score || 0)}">Value Score: ${v.score != null ? Math.round(v.score) : '&mdash;'}</div>
+    ${pairGrid(v.metrics)}
+    <div class="tab-head">Score Breakdown</div>${bars}`;
+}
+
+// The Offer tab: an offer and a down payment to try, and what each comes to. The computer works
+// the figures out (/offer), so they match the desktop's to the dollar.
+let offerSeq = 0, offerTimer = null;
+
+function renderOffer(o) {
+  if (!o) return '';
+  const f = o.figures;
+  const pctOf = (n, of) => of > 0 ? Math.round(n / of * 100) : 0;
+  return `
+    ${o.dom ? `<div class="tab-head" style="margin-top:14px">Days on Market: ${o.dom}</div>` : ''}
+    ${o.peers ? `<div class="tab-line ${o.peers[1]}">${escHtml(o.peers[0])}</div>` : ''}
+    <div class="tab-line advice">${escHtml(o.advice)}</div>
+    <div class="tab-head">Your Offer</div>
+    <div class="slider-row">
+      <input type="range" id="offerRange" min="${Math.ceil(o.offer_min / 1000) * 1000}" max="${o.offer_max}" step="1000" value="${f.offer}" oninput="offerMoved()">
+      <span class="amount" id="offerAmount">${formatPrice(f.offer)}</span>
+      <input type="number" id="offerPct" min="70" max="105" value="${pctOf(f.offer, o.price)}" onchange="offerPctSet()">
+    </div>
+    <div class="afford-note" style="margin-top:4px">Range: ${formatPrice(o.range[0])} &ndash; ${formatPrice(o.range[1])} (${o.pct_range[0]}% &ndash; ${o.pct_range[1]}%)</div>
+    ${o.suggested ? `<button class="suggest-btn" onclick="offerSuggested()">Suggested: ${formatPrice(o.suggested)} (${pctOf(o.suggested, o.price)}%)</button>` : ''}
+    <div class="tab-head">Down Payment</div>
+    <div class="slider-row">
+      <input type="range" id="downRange" min="${f.down_min}" max="${f.down_max}" step="1" value="${f.down}" oninput="downMoved()">
+      <span class="amount" id="downAmount">${formatPrice(f.down)}</span>
+      <input type="number" id="downPct" min="5" max="99" value="${pctOf(f.down, f.offer)}" onchange="downPctSet()">
+    </div>
+    <div id="offerFigures">${offerFiguresHtml(f)}</div>`;
+}
+
+// Every figure, $0 included (formatPrice shows a missing price as N/A)
+const money = n => '$' + Number(n || 0).toLocaleString('en-CA', { maximumFractionDigits: 0 });
+
+function offerFiguresHtml(f) {
+  const row = (key, value, cls = '') => `<tr class="${cls}"><td class="key">${key}</td><td>${value}</td></tr>`;
+  const savingsColor = f.savings > 0 ? 'var(--green)' : f.savings < 0 ? 'var(--red)' : 'inherit';
+  return `
+    <table class="fig-table">
+      ${row('List Price', money(detailData.tabs.offer.price))}
+      ${row('Your Offer', `<span style="color:#81d4fa">${money(f.offer)}</span>`)}
+      ${row('Savings', `<span style="color:${savingsColor}">${f.savings < 0 ? '&minus;' : ''}${money(Math.abs(f.savings))}</span>`)}
+    </table>
+    <div class="afford-note">Rate: ${f.rate_pct.toFixed(2)}% &middot; Amortization: ${f.amortization} yr</div>
+    <table class="fig-table">
+      ${row('Mortgage', money(f.mortgage))}
+      ${f.cmhc > 0 ? row('CMHC Insurance', money(f.cmhc)) : ''}
+      ${row('Monthly P+I', money(f.monthly_pi))}
+      ${row('Monthly Total', money(f.monthly_total), 'total')}
+    </table>
+    <table class="fig-table">
+      ${row('Max Qualifying', money(f.max_qualifying))}
+      ${row('Cash After Close', `<span style="color:${f.cash_after_close < 0 ? 'var(--red)' : 'inherit'}">${f.cash_after_close < 0 ? '&minus;' : ''}${money(Math.abs(f.cash_after_close))}</span>`)}
+      ${row('Land Transfer Tax', money(f.land_transfer_tax))}
+      ${row('Total Interest', money(f.total_interest))}
+      ${f.ftb_rebate != null ? row('First-Time Buyer Rebate', '&minus;' + money(f.ftb_rebate)) : ''}
+    </table>`;
+}
+
+function offerShow(offer) {
+  const price = detailData.tabs.offer.price;
+  $('offerRange').value = offer;
+  $('offerAmount').innerHTML = formatPrice(offer);
+  $('offerPct').value = Math.round(offer / price * 100);
+  offerFetchSoon();
+}
+function offerMoved() { offerShow(+$('offerRange').value); }
+function offerPctSet() {
+  const price = detailData.tabs.offer.price;
+  offerShow(Math.floor(price * Math.max(70, Math.min(105, +$('offerPct').value || 0)) / 100));
+}
+function offerSuggested() { offerShow(detailData.tabs.offer.suggested); }
+function downShow(down) {
+  $('downAmount').innerHTML = formatPrice(down);
+  $('downPct').value = Math.round(down / +$('offerRange').value * 100);
+  offerFetchSoon();
+}
+function downMoved() { downShow(+$('downRange').value); }
+function downPctSet() {
+  const down = Math.floor(+$('offerRange').value * (+$('downPct').value || 0) / 100);
+  $('downRange').value = down;  // the slider keeps it within what's allowed
+  downShow(+$('downRange').value);
+}
+
+// Asks once the finger rests, and only the latest answer is shown
+function offerFetchSoon() {
+  clearTimeout(offerTimer);
+  offerTimer = setTimeout(async () => {
+    const seq = ++offerSeq, id = currentDetailId;
+    try {
+      const f = await apiFetch(`/api/listings/${id}/offer?offer=${+$('offerRange').value}&down=${+$('downRange').value}`);
+      if (seq !== offerSeq || id !== currentDetailId || !$('offerFigures')) return;
+      const dr = $('downRange');
+      dr.min = f.down_min; dr.max = f.down_max; dr.value = f.down;
+      $('downAmount').innerHTML = formatPrice(f.down);
+      $('downPct').value = Math.round(f.down / f.offer * 100);
+      $('offerFigures').innerHTML = offerFiguresHtml(f);
+    } catch(e) {
+      if (seq === offerSeq && $('offerFigures')) $('offerFigures').innerHTML =
+        '<div class="afford-note">Couldn\'t work out the figures. Move a slider to try again.</div>';
+    }
+  }, 250);
+}
+
+// ------ Commute: drives to work and from where the buyer lives now, with a map ------
+const HOME_COLOR = '#42a5f5', WORK_COLOR = '#ffa726', LISTING_COLOR = '#ab47bc';
+const commuteCache = {};  // listing id -> the computer's answer (finding routes takes a while)
+
+async function loadCommute(id) {
+  const el = $('commuteSection');
+  if (commuteCache[id]) return renderCommute(el, commuteCache[id]);
+  el.innerHTML = '<div class="afford-note">Locating this listing...</div>';
+  try {
+    const c = await apiFetch(`/api/listings/${id}/commute`);
+    commuteCache[id] = c;
+    if (id === currentDetailId && $('commuteSection')) renderCommute($('commuteSection'), c);
+  } catch(e) {
+    if ($('commuteSection')) $('commuteSection').innerHTML = '<div class="afford-note">Couldn\'t work out the commute.</div>';
+  }
+}
+
+function renderCommute(el, c) {
+  if (c.hint) { el.innerHTML = `<div class="afford-note">${escHtml(c.hint)}</div>`; return; }
+  const color = { better: 'var(--green)', worse: 'var(--red)', same: 'var(--text2)' };
+  const rows = [
+    ['Drive to work', c.to_work],
+    ['From where you live now', c.from_home],
+    ['Your commute today', c.current],
+  ].filter(([, r]) => r).map(([label, r]) => `
+    <tr><td class="key">${label}${r.vs_now ? `<div style="color:${color[r.verdict]};font-size:12px">${escHtml(r.vs_now)}</div>` : ''}</td>
+    <td>${escHtml(r.text)}</td></tr>`).join('');
+  const where = !c.listing ? "Couldn't locate this address on the map."
+    : c.approximate ? `Street address not found: distances are measured from the centre of ${c.listing.label}.`
+    : c.listing.label;
+  el.innerHTML = `<table class="fig-table" style="margin-top:12px">${rows}</table>
+    <div class="afford-note">${escHtml(where)}</div>
+    <div class="commute-map" id="commuteMap"></div>`;
+  drawCommuteMap($('commuteMap'), c);
+}
+
+// A small map: the computer's map tiles, the routes and the three places on top
+const TILE = 256;
+const mapX = (lon, z) => (lon + 180) / 360 * TILE * 2 ** z;
+const mapY = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * 2 ** z; };
+
+async function tileUrl(z, x, y) {
+  const resp = await fetch(serverUrl.replace(/\/+$/, '') + `/api/tiles/${z}/${x}/${y}.png`,
+    { headers: { 'X-API-Key': apiKey, ...phoneHeaders() } });
+  if (!resp.ok) throw new Error('tile ' + resp.status);
+  return URL.createObjectURL(await resp.blob());
+}
+
+function drawCommuteMap(el, c) {
+  const places = [];
+  if (c.work) places.push([c.work[0], c.work[1], WORK_COLOR, 'W']);
+  if (c.home) places.push([c.home[0], c.home[1], HOME_COLOR, 'H']);
+  if (c.listing) places.push([c.listing.lat, c.listing.lon, LISTING_COLOR, '\u2605']);
+  if (!places.length) { el.remove(); return; }
+  const W = el.clientWidth, H = el.clientHeight, pad = 36;
+  let z = 13;
+  for (; z > 3; z--) {
+    const xs = places.map(p => mapX(p[1], z)), ys = places.map(p => mapY(p[0], z));
+    if (Math.max(...xs) - Math.min(...xs) <= W - 2 * pad && Math.max(...ys) - Math.min(...ys) <= H - 2 * pad) break;
+  }
+  const xs = places.map(p => mapX(p[1], z)), ys = places.map(p => mapY(p[0], z));
+  const left = (Math.max(...xs) + Math.min(...xs)) / 2 - W / 2, top = (Math.max(...ys) + Math.min(...ys)) / 2 - H / 2;
+  const n = 2 ** z;
+  for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + W) / TILE); tx++) {
+    for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + H) / TILE); ty++) {
+      if (ty < 0 || ty >= n) continue;
+      const img = document.createElement('img');
+      img.style.left = (tx * TILE - left) + 'px';
+      img.style.top = (ty * TILE - top) + 'px';
+      img.alt = '';
+      el.insertBefore(img, el.firstChild);
+      tileUrl(z, ((tx % n) + n) % n, ty).then(url => { img.onload = () => URL.revokeObjectURL(url); img.src = url; })
+        .catch(() => img.remove());
+    }
+  }
+  const pt = (lat, lon) => `${(mapX(lon, z) - left).toFixed(1)},${(mapY(lat, z) - top).toFixed(1)}`;
+  const line = (r, color, dashed) => r && r.points
+    ? `<polyline points="${r.points.map(p => pt(p[0], p[1])).join(' ')}" fill="none" stroke="${color}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"${dashed ? ' stroke-dasharray="7 6"' : ''} opacity=".9"/>` : '';
+  const dot = ([lat, lon, color, label]) => {
+    const [x, y] = pt(lat, lon).split(',');
+    return `<circle cx="${x}" cy="${y}" r="11" fill="${color}" stroke="#fff" stroke-width="2"/>
+      <text x="${x}" y="${+y + 4}" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">${label}</text>`;
+  };
+  el.insertAdjacentHTML('beforeend', `<svg width="${W}" height="${H}">${line(c.from_home, HOME_COLOR, true)}${line(c.to_work, WORK_COLOR)}${places.map(dot).join('')}</svg>`);
 }
 
 // Whether the buyer qualifies at the asking price, as the desktop works it out (GDS/TDS at the

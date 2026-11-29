@@ -32,6 +32,7 @@ from listingtracker.ui.commute_tab import CommuteTab
 from listingtracker import db as listing_db
 from listingtracker import images as listing_images
 from listingtracker import pricehistory
+from listingtracker import detailtabs
 
 logger = logging.getLogger(__name__)
 
@@ -869,16 +870,7 @@ class DetailPane(QWidget):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(6)
 
-        items = [
-            ("Balcony", self._clean_field(snap.outdoor_space) if snap.outdoor_space else "—"),
-            ("Exposure", self._sanitize_exposure(snap.exposure)),
-            ("Locker", self._clean_field(snap.locker) if snap.locker else "—"),
-            ("Rent Controlled", snap.rent_controlled or "—"),
-            ("Possession Date", snap.possession_date or "—"),
-            ("Days on Market", f"{self._prices.days_on_market} days" if self._prices.days_on_market else "—"),
-            ("Year Built", str(snap.year_built) if snap.year_built else "—"),
-            ("Building Age", f"{date.today().year - snap.year_built} years" if snap.year_built else "—"),
-        ]
+        items = detailtabs.highlights(snap, self._prices.days_on_market)
 
         for i, (label, value) in enumerate(items):
             col = (i % 2) * 2
@@ -901,17 +893,7 @@ class DetailPane(QWidget):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(6)
 
-        includes_lower = fee_includes.lower() if fee_includes else ""
-
-        items = [
-            ("Hydro", "Included" if "hydro" in includes_lower else "Not Included"),
-            ("Heat", "Included" if "heat" in includes_lower else "Not Included"),
-            ("Water", "Included" if "water" in includes_lower else "Not Included"),
-            ("Air Conditioning", "Included" if "air" in includes_lower else "Not Included"),
-            ("Parking", self._clean_field(snap.parking) if snap.parking else "Not Included"),
-            ("Building Insurance", "Included" if "insurance" in includes_lower else "Not Included"),
-            ("Ensuite Laundry", snap.ensuite_laundry or "—"),
-        ]
+        items = detailtabs.utilities(snap)
 
         for i, (label, value) in enumerate(items):
             col = (i % 2) * 2
@@ -950,14 +932,7 @@ class DetailPane(QWidget):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(6)
 
-        ppsf = price_per_sqft(snap.list_price, snap.sqft_min, snap.sqft_max) if snap.list_price else None
-
-        items = [
-            ("Maintenance Fees", f"${snap.maintenance_fee:,.0f}/mo" if snap.maintenance_fee else "—"),
-            ("Taxes", f"${snap.taxes_annual:,.0f}/yr" if snap.taxes_annual else "—"),
-            ("Cost Per Sqft", f"${ppsf:,.0f}" if ppsf else "—"),
-            ("Fee Per Sqft", f"${fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max):,.2f}" if snap.maintenance_fee else "—"),
-        ]
+        items = detailtabs.budget(snap)
 
         for i, (label, value) in enumerate(items):
             col = (i % 2) * 2
@@ -1100,15 +1075,8 @@ class DetailPane(QWidget):
         bars_layout = QVBoxLayout()
         bars_layout.setSpacing(4)
 
-        components = [
-            ("Price/sqft", vm.price_psf_score, 0.25),
-            ("Monthly Cost", vm.monthly_score, 0.20),
-            ("Fee/sqft", vm.fee_psf_score, 0.15),
-            ("Tax/sqft", vm.tax_psf_score, 0.10),
-            ("Amenity Cost", vm.amenity_score, 0.10),
-            ("Size", vm.size_score, 0.10),
-            ("Bedrooms", vm.bedroom_score, 0.10),
-        ]
+        components = [(label, getattr(vm, attr), weight)
+                      for label, attr, weight in detailtabs.VALUE_COMPONENTS]
 
         for name, sub_score, weight in components:
             row = QHBoxLayout()
@@ -1158,34 +1126,7 @@ class DetailPane(QWidget):
             list_price=price, sqft=sqft,
         )
 
-        # DOM-based bracket
-        if dom is not None and dom > 0:
-            if dom <= 7:
-                pct_range = (97, 99)
-                advice = "Just listed -- seller expects full price. Offer close to asking."
-            elif dom <= 21:
-                pct_range = (95, 98)
-                advice = "Fresh listing. Minor room to negotiate."
-            elif dom <= 45:
-                pct_range = (92, 96)
-                advice = "Sitting a while. Moderate negotiating room."
-            elif dom <= 90:
-                pct_range = (88, 94)
-                advice = "Stale listing. Seller likely motivated."
-            elif dom <= 180:
-                pct_range = (82, 90)
-                advice = "Very stale. Strong negotiating position."
-            else:
-                pct_range = (75, 85)
-                advice = "Extremely stale. Aggressive lowball may work."
-        else:
-            pct_range = (92, 98)
-            advice = "Days on market unknown. Use peer data and your judgment."
-
-        if peer_stats and peer_stats.get("discount_pct", 0) < -5:
-            premium = abs(peer_stats["discount_pct"])
-            adj = min(int(premium / 3), 5)
-            pct_range = (max(70, pct_range[0] - adj), max(70, pct_range[1] - adj))
+        pct_range, advice = detailtabs.offer_bracket(dom, peer_stats)
 
         # --- Market context ---
         if dom is not None and dom > 0:
@@ -1444,52 +1385,7 @@ class DetailPane(QWidget):
     def _compute_suggested_offer(
         self, price: float, dom: int | None, peer_stats: dict, snap: Snapshot
     ) -> int | None:
-        """Compute a suggested offer price from peers, DOM, and amenities."""
-        if not price or price <= 0:
-            return None
-
-        base_pct = 95.0
-
-        # DOM adjustment: longer on market → lower offer
-        if dom is not None and dom > 0:
-            if dom <= 7:
-                base_pct = 98.0
-            elif dom <= 21:
-                base_pct = 96.5
-            elif dom <= 45:
-                base_pct = 94.0
-            elif dom <= 90:
-                base_pct = 91.0
-            elif dom <= 180:
-                base_pct = 86.0
-            else:
-                base_pct = 80.0
-
-        # Peer price-per-sqft adjustment
-        if peer_stats and peer_stats.get("avg_ppsf"):
-            disc = peer_stats.get("discount_pct", 0)
-            if disc < -3:
-                # Priced above peers — reduce further
-                base_pct -= min(abs(disc) / 2, 5)
-            elif disc > 5:
-                # Priced below peers — not much room to negotiate
-                base_pct += min(disc / 4, 3)
-
-        # Amenity penalties: missing desirable features
-        penalties = 0
-        if snap.parking and snap.parking.lower() in ("none", "no", "0", "n/a"):
-            penalties += 1.5
-        if snap.locker and snap.locker.lower() in ("none", "no", "n/a"):
-            penalties += 0.5
-        if snap.balcony and snap.balcony.lower() in ("none", "no", "n/a"):
-            penalties += 1.0
-        base_pct -= penalties
-
-        base_pct = max(70.0, min(base_pct, 100.0))
-        suggested = int(price * base_pct / 100)
-        # Round to nearest $1000
-        suggested = round(suggested / 1000) * 1000
-        return suggested
+        return detailtabs.suggested_offer(price, dom, peer_stats, snap)
 
     def _apply_suggested_offer(self):
         """Set the offer slider to the computed suggested price."""
@@ -1902,17 +1798,7 @@ class DetailPane(QWidget):
 
     @staticmethod
     def _sanitize_exposure(raw: Optional[str]) -> str:
-        if not raw or raw == "—":
-            return "—"
-        import re
-        cleaned = re.sub(r'(?:normal|flex-direction|style|display|none|inherit|column|row)[;:\s]*', '', raw, flags=re.IGNORECASE)
-        cleaned = re.sub(r'[{};]', '', cleaned).strip()
-        if not cleaned:
-            return "—"
-        valid = re.findall(r'\b(North|South|East|West|N|S|E|W|NE|NW|SE|SW)\b', cleaned, re.IGNORECASE)
-        if valid:
-            return ", ".join(v.title() for v in valid)
-        return cleaned[:30] if len(cleaned) <= 30 else cleaned[:30]
+        return detailtabs.sanitize_exposure(raw)
 
     def _hl_key(self, text: str) -> QLabel:
         lbl = QLabel(text)
@@ -1931,70 +1817,7 @@ class DetailPane(QWidget):
     @staticmethod
     def _clean_field(raw: str) -> str:
         """Strip JSON/structured junk from scraped fields into human-readable text."""
-        import json
-        import re
-        if not raw or raw == "—":
-            return raw
-
-        unescaped = raw.replace('\\"', '"').replace("\\'", "'")
-
-        for attempt in (raw, unescaped, f"[{unescaped}]"):
-            try:
-                data = json.loads(attempt)
-                names = []
-                items = data if isinstance(data, list) else [data]
-                for item in items:
-                    if isinstance(item, dict):
-                        n = item.get("name", "")
-                        if n and isinstance(n, str):
-                            n = re.sub(r'^Maintenance fee includes\s+', '', n, flags=re.IGNORECASE)
-                            names.append(n)
-                    elif isinstance(item, str):
-                        names.append(item)
-                if names:
-                    return ", ".join(names)
-            except (json.JSONDecodeError, TypeError):
-                continue
-
-        names = re.findall(r'"name"\s*:\s*"([^"]+)"', unescaped)
-        if names:
-            cleaned = []
-            for n in names:
-                n = re.sub(r'^Maintenance fee includes\s+', '', n, flags=re.IGNORECASE)
-                cleaned.append(n)
-            leading = re.match(r'^([A-Za-z][A-Za-z /&]+?)(?=[",{}\[\]\\])', unescaped)
-            if leading:
-                cleaned.insert(0, leading.group(1).strip())
-            return ", ".join(cleaned)
-
-        spaces_match = re.search(r'[Ss]paces["\s:]+(\d+)', unescaped)
-        if spaces_match:
-            n = spaces_match.group(1)
-            kind_match = re.search(r'(?:UNDERGROUND|SURFACE|INDOOR|OUTDOOR|GARAGE)', unescaped, re.IGNORECASE)
-            kind = kind_match.group(0).title() if kind_match else ""
-            return f"{n} {kind}".strip() if kind else f"{n} space{'s' if int(n) != 1 else ''}"
-
-        enums = re.findall(r'\b([A-Z]+(?:_[A-Z]+)+)\b', unescaped)
-        if enums:
-            readable = [e.replace('_', ' ').title() for e in enums]
-            return ", ".join(readable)
-
-        if re.match(r'^[\s",{}\[\]]+', unescaped) and re.search(r'"(?:url|logo|@type)"', unescaped):
-            return "—"
-
-        if any(c in raw for c in ('{', '":', '\\', '@type')):
-            clean = re.sub(r'[{}\[\]"\\]', ' ', unescaped)
-            clean = re.sub(r'@type\s*:\s*\S+', '', clean)
-            clean = re.sub(r'https?://\S+', '', clean)
-            clean = re.sub(r'\b(value|name|type|propertyListingState|soldDate|possession|url|logo)\s*:', '', clean)
-            clean = re.sub(r'\b(true|false|null)\b', '', clean)
-            clean = re.sub(r'[,;]+', ', ', clean)
-            clean = re.sub(r'\s+', ' ', clean).strip(' ,')
-            if clean and len(clean) > 2:
-                return clean
-            return "—"
-
-        return raw
+        return detailtabs.clean_field(raw)
 
     def _build_crossref_card(self, listing: Listing, xref: Optional[CrossRefResult]):
         other = [l for l in xref.listings if l.id != listing.id] if xref else []

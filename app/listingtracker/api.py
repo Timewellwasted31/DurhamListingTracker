@@ -275,7 +275,102 @@ def get_listing(listing_id: int, _=Depends(verify_api_key)):
         "building_sales": _building_sales(lst, snap),
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "peer_stats": peers,
+        "tabs": _tabs(lst, snap, prices.days_on_market) if snap else None,
     })
+
+
+def _tabs(lst, snap, dom) -> dict:
+    """What the desktop's listing tabs show (see detailtabs), for the phone's tabs."""
+    from listingtracker import detailtabs
+    from listingtracker.db import get_peer_stats
+
+    cfg, profile = _buyer()
+    tabs = {
+        "highlights": detailtabs.highlights(snap, dom),
+        "utilities": detailtabs.utilities(snap),
+        "fee_includes": detailtabs.clean_field(snap.fee_includes) if snap.fee_includes else None,
+        "budget": detailtabs.budget(snap),
+        "budget_target": detailtabs.budget_target(
+            snap, cfg, profile.monthly_allin_target if profile else 0),
+        "commute": bool(profile and (profile.home_point() or profile.work_point())),
+    }
+    if snap.list_price:
+        tabs["value"] = detailtabs.value(snap, cfg)
+        sqft = snap.sqft_max or snap.sqft_min or 0
+        peers = get_peer_stats(lst.id, city=lst.city or "", beds=snap.beds or 0,
+                               list_price=snap.list_price, sqft=sqft)
+        setup = detailtabs.offer_setup(snap, dom, peers, cfg)
+        setup["figures"] = detailtabs.offer_figures(
+            snap, setup["default_offer"], detailtabs.down_payment_range(setup["default_offer"], cfg)[0], cfg)
+        tabs["offer"] = setup
+    return _compact(tabs)
+
+
+@app.get("/api/listings/{listing_id}/offer")
+def offer_figures(listing_id: int, offer: float, down: float = 0, _=Depends(verify_api_key)):
+    """The Offer tab's figures for an offer price and down payment."""
+    from listingtracker import detailtabs
+    from listingtracker.db import get_latest_snapshot
+
+    snap = get_latest_snapshot(listing_id)
+    if not snap or not snap.list_price:
+        raise HTTPException(status_code=404, detail="No price for this listing")
+    offer = max(snap.list_price * 0.5, min(offer, snap.list_price * 1.5))
+    return detailtabs.offer_figures(snap, offer, down, _buyer()[0])
+
+
+def _route(route, current=None) -> Optional[dict]:
+    from listingtracker import geo
+    if not route:
+        return None
+    out = {"text": geo.format_route(route), "km": route.distance_km, "min": route.duration_min,
+           "estimated": route.estimated}
+    if not route.estimated and route.points:
+        step = max(1, len(route.points) // 300)  # plenty to draw on a phone
+        out["points"] = [[round(lat, 5), round(lon, 5)] for lat, lon in route.points[::step]]
+    if current:
+        out["vs_now"], out["verdict"] = geo.commute_delta(route, current)
+    return out
+
+
+@app.get("/api/listings/{listing_id}/commute")
+def commute(listing_id: int, _=Depends(verify_api_key)):
+    """How far the listing is from where the buyer works and lives now (the Commute tab)."""
+    from listingtracker import geo
+    from listingtracker.db import get_listing_by_id
+
+    lst = get_listing_by_id(listing_id)
+    if not lst:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    _, profile = _buyer()
+    home = profile.home_point() if profile else None
+    work = profile.work_point() if profile else None
+    if not (home or work):
+        return {"hint": "Add where you live and where you work to your profile on the computer "
+                        "(Edit, then Location) to see how far this home is from each."}
+    s = geo.commute_summary(lst.address, lst.city, home, work)
+    return _compact({
+        "home": list(home) if home else None,
+        "work": list(work) if work else None,
+        "listing": {"label": s.listing.label, "lat": s.listing.lat, "lon": s.listing.lon} if s.listing else None,
+        "approximate": s.approximate or None,
+        "to_work": _route(s.to_work, s.current),
+        "from_home": _route(s.from_home),
+        "current": _route(s.current),
+    })
+
+
+@app.get("/api/tiles/{z}/{x}/{y}.png")
+def map_tile(z: int, x: int, y: int, _=Depends(verify_api_key)):
+    """A map tile for the Commute tab's map, from the computer's tile cache."""
+    from listingtracker import geo
+    if not (0 <= z <= 19 and 0 <= x < 2 ** z and 0 <= y < 2 ** z):
+        raise HTTPException(status_code=404)
+    try:
+        data = geo.fetch_tile(z, x, y)
+    except Exception:
+        raise HTTPException(status_code=502, detail="Map tile unavailable") from None
+    return Response(content=data, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 def _building_sales(lst, snap) -> Optional[dict]:
