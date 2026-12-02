@@ -1,5 +1,4 @@
 import json
-from urllib.parse import unquote
 
 import pytest
 
@@ -50,12 +49,13 @@ def test_a_failed_email_is_tried_again(mail, monkeypatch):
     assert len(mail) == 1
 
 
-def test_the_email_links_to_the_app_with_only_the_address(mail):
+def test_the_email_holds_only_the_address_and_no_link_gmail_would_drop(mail):
     msg = addressmail.compose("me@example.com", URL)
     text = msg.get_body(("plain",)).get_content()
-    link = next(w for w in text.split() if w.startswith(addressmail.LINK))
-    assert unquote(link[len(addressmail.LINK):]) == URL
-    assert URL in text and "key" not in text.lower().replace("api key empty", "")
+    html = msg.get_body(("html",)).get_content()
+    assert "203.0.113.9:8443" in text and "203.0.113.9:8443" in html
+    assert "://" not in text + html and "href" not in html
+    assert "key" not in text.lower().replace("api key empty", "")
 
 
 def test_only_secure_server_addresses_are_emailed(mail):
@@ -99,6 +99,21 @@ class FakeServer:
             raise smtplib.SMTPNotSupportedError("STARTTLS extension not supported by server.")
         self.sock = ssl.SSLSocket.__new__(ssl.SSLSocket)
 
+    esmtp_features = {"auth": "PLAIN LOGIN XOAUTH2"}
+    auth_tries = 0
+
+    def ehlo_or_helo_if_needed(self):
+        pass
+
+    def auth_plain(self, challenge=None):
+        return ""
+
+    auth_login = auth_plain
+
+    def auth(self, method, authobject, initial_response_ok=True):
+        FakeServer.auth_tries += 1
+        self.login(self.user, self.password)
+
     def login(self, user, password):
         if FakeServer.fail_login:
             raise FakeServer.fail_login
@@ -137,6 +152,7 @@ def smtp(tmp_path, monkeypatch):
     monkeypatch.setattr(addressmail, "_mail_hosts", lambda domain: [])
     for name in ("logins", "sent", "connects"):
         setattr(FakeServer, name, [])
+    FakeServer.auth_tries = 0
     FakeServer.fail_login = FakeServer.fail_send = None
     FakeServer.encrypt = True
     return FakeServer
@@ -208,6 +224,15 @@ def test_microsoft_turning_the_password_down_explains_what_to_do(smtp):
         addressmail.send_test(URL)
 
 
+def test_a_refused_password_is_reported_not_hidden_by_a_retry(smtp):
+    # Gmail hangs up when a second sign-in method is tried after a refusal
+    smtp.fail_login = smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted.")
+    addressmail.save("me@gmail.com", SECRET)
+    with pytest.raises(addressmail.MailError, match="Gmail didn.t accept the app password"):
+        addressmail.send_test(URL)
+    assert smtp.auth_tries == 1
+
+
 def test_the_password_never_appears_in_errors_or_the_log(smtp, caplog):
     import base64
     b64 = base64.b64encode(f"\0me@gmail.com\0{SECRET}".encode()).decode()
@@ -229,3 +254,13 @@ def test_a_new_account_needs_its_own_password(smtp):
     addressmail.save("other@gmail.com", SECRET)
     addressmail.save("other@gmail.com", to="x@hotmail.com")  # same account: password kept
     assert addressmail.configured()
+
+
+def test_the_email_has_a_qr_picture_of_only_the_address(mail, monkeypatch):
+    made = []
+    real = addressmail.address_qr_png
+    monkeypatch.setattr(addressmail, "address_qr_png", lambda a: made.append(a) or real(a))
+    msg = addressmail.compose("me@example.com", URL)
+    assert made == ["203.0.113.9:8443"]
+    pictures = [p for p in msg.iter_attachments() if p.get_content_type() == "image/png"]
+    assert len(pictures) == 1 and pictures[0].get_content().startswith(b"\x89PNG")

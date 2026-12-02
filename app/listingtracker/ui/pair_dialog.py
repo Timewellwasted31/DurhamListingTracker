@@ -71,7 +71,17 @@ class PairDialog(QDialog):
             hint_text = "The API server is not running, so only this Wi-Fi network will work"
             self.pair_data = {"url": f"http://{lan_ip()}:{port}", "key": api_key()}
         server_url = (self.pair_data.get("urls") or [self.pair_data["url"]])[0]
-        self._generate_qr(json.dumps(self.pair_data, separators=(",", ":")))
+        self.qr_data = json.dumps(self.pair_data, separators=(",", ":"))
+        self._generate_qr(self.qr_data)
+
+        big_btn = QPushButton("Show the QR code full screen (for a screenshot)")
+        big_btn.setCursor(Qt.PointingHandCursor)
+        big_btn.setStyleSheet(
+            "QPushButton { background: none; color: #6c9eff; border: none; font-size: 13px; }"
+            "QPushButton:hover { text-decoration: underline; }"
+        )
+        big_btn.clicked.connect(lambda: _BigQr(self, self.qr_data).exec())
+        layout.addWidget(big_btn, alignment=Qt.AlignCenter)
 
         hint = QLabel(hint_text)
         hint.setAlignment(Qt.AlignCenter)
@@ -160,24 +170,7 @@ class PairDialog(QDialog):
 
     def _generate_qr(self, data: str):
         try:
-            import qrcode
-            qr = qrcode.QRCode(
-                version=None,
-                error_correction=qrcode.constants.ERROR_CORRECT_M,
-                box_size=8,
-                border=2,
-            )
-            qr.add_data(data)
-            qr.make(fit=True)
-            img = qr.make_image(fill_color="black", back_color="white")
-            buf = BytesIO()
-            img.save(buf, format="PNG")
-            buf.seek(0)
-            qimage = QImage.fromData(buf.read())
-            pixmap = QPixmap.fromImage(qimage)
-            self.qr_label.setPixmap(
-                pixmap.scaled(280, 280, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            )
+            self.qr_label.setPixmap(_qr_pixmap(data, 280))
         except ImportError:
             self.qr_label.setText(
                 f"qrcode package not installed.\n\n"
@@ -189,6 +182,47 @@ class PairDialog(QDialog):
                 "background: #2a2a3e; color: #aaa; border-radius: 12px; "
                 "padding: 20px; font-size: 12px;"
             )
+
+
+def _qr_pixmap(data: str, size: int) -> QPixmap:
+    """The QR code at about `size` pixels, with sharp square modules (each a whole number of
+    pixels), so it still reads when photographed or screenshotted through remote desktop."""
+    import qrcode
+    qr = qrcode.QRCode(version=None, error_correction=qrcode.constants.ERROR_CORRECT_M,
+                       box_size=1, border=4)
+    qr.add_data(data)
+    qr.make(fit=True)
+    modules = qr.modules_count + 2 * qr.border
+    qr.box_size = max(1, size // modules)
+    buf = BytesIO()
+    qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
+    return QPixmap.fromImage(QImage.fromData(buf.getvalue()))
+
+
+class _BigQr(QDialog):
+    """The pairing QR code filling the screen: a phone away from home can pair from a
+    screenshot of it taken through remote desktop. Click or press Esc to close."""
+
+    def __init__(self, parent, data: str):
+        super().__init__(parent)
+        self.setWindowTitle("Pairing QR Code")
+        self.setStyleSheet("QDialog { background: #fff; } QLabel { color: #333; }")
+        screen = (parent.screen() if parent else QApplication.primaryScreen()).geometry()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 12)
+        qr = QLabel()
+        qr.setAlignment(Qt.AlignCenter)
+        qr.setPixmap(_qr_pixmap(data, int(min(screen.width(), screen.height()) * 0.9)))
+        layout.addWidget(qr, 1)
+        note = QLabel("Take a screenshot on your phone, then in the app tap "
+                      "“Use a screenshot of the QR code”. Click anywhere or press Esc to close.")
+        note.setAlignment(Qt.AlignCenter)
+        note.setStyleSheet("font-size: 14px;")
+        layout.addWidget(note)
+        self.showFullScreen()
+
+    def mousePressEvent(self, event):
+        self.accept()
 
 
 _FIELD = (
@@ -224,8 +258,8 @@ class AddressMailDialog(QDialog):
 
         intro = QLabel(
             "Your internet provider changes your home's address now and then. Away from home, the "
-            "phone app can't find the new one by itself, so this computer can email it to you, "
-            "with a link that reconnects the app.\n\n"
+            "phone app can't find the new one by itself, so this computer can email it to you: "
+            "copy it from the email, then tap Enter new address in the app.\n\n"
             "The email is sent through your own email account. It needs an app password: a "
             "separate password for this app that your account makes for you in its security "
             "settings (Gmail: Google Account › Security › 2-Step Verification › App passwords). "
@@ -328,8 +362,8 @@ class AddressMailDialog(QDialog):
         if error:
             self._say(error, "#f07a7a")
         else:
-            self._say(f"On. A test email went to {addressmail.recipient()}: open it on your "
-                      "phone to check the link opens the app.", "#8fd18f")
+            self._say(f"On. A test email went to {addressmail.recipient()}: copy the address "
+                      "in it to reconnect the phone app when it can't find this computer.", "#8fd18f")
 
     def _turn_off(self):
         from listingtracker import addressmail

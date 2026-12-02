@@ -64,10 +64,20 @@
                 app:cornerRadius="12dp"
                 app:backgroundTint="@color/accent" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnScanPicture"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/scan_picture"
+                android:textAllCaps="false"
+                android:textColor="@color/accent"
+                style="@style/Widget.MaterialComponents.Button.TextButton" />
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="12dp"
                 android:text="@string/qr_steps"
                 android:textSize="13sp"
                 android:textColor="@color/text_secondary"
@@ -122,6 +132,7 @@
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/layoutApiKey"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="20dp"
@@ -193,6 +204,29 @@
                 android:textAllCaps="false"
                 app:cornerRadius="12dp"
                 app:backgroundTint="@color/accent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnNewAddress"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/enter_new_address"
+                android:textSize="16sp"
+                android:textAllCaps="false"
+                android:textColor="@color/accent"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/accent"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnAddressPicture"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/address_picture"
+                android:textAllCaps="false"
+                android:textColor="@color/accent"
+                style="@style/Widget.MaterialComponents.Button.TextButton" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnForget"

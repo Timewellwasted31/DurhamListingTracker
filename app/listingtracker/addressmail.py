@@ -2,8 +2,8 @@
 
 The phone app finds the computer at the home's public address. Internet providers change that
 address from time to time; on the home Wi-Fi the phone finds the new one through the router, but
-away from home it can't. So when the address changes, the computer emails it to the user, with a
-link that opens the phone app and reconnects it. The email holds only the address: the phone
+away from home it can't. So when the address changes, the computer emails it to the user, who
+copies it into the phone app. The email holds only the address: the phone
 already has the key and the certificate it checks the computer against, so an address from
 anywhere else can't impersonate the computer.
 
@@ -25,20 +25,21 @@ import logging
 import os
 import re
 import smtplib
+import socket
 import ssl
 import subprocess
 from datetime import datetime
 from email.message import EmailMessage
 from typing import Optional
-from urllib.parse import quote, urlparse
+from urllib.parse import urlparse
 
 from listingtracker.paths import DATA_DIR
 
 logger = logging.getLogger(__name__)
 
 PATH = DATA_DIR / "address_mail.json"
-LINK = "durhamlistings://reconnect?url="
 TIMEOUT = 20
+CONNECT_TIMEOUT = 8  # per address, so a dead IPv6 route doesn't use up the whole wait
 
 # Microsoft's personal accounts, which may only allow sending after signing in with Microsoft
 MICROSOFT = {"outlook.com", "hotmail.com", "live.com", "msn.com", "passport.com", "outlook.ca",
@@ -205,12 +206,17 @@ def is_server_url(url: str) -> bool:
     return u.scheme == "https" and bool(u.hostname) and not u.username and u.path in ("", "/")
 
 
-def reconnect_link(url: str) -> str:
-    return LINK + quote(url, safe="")
+def shown_address(url: str) -> str:
+    """The address as the email shows it: "host:port", without "https://", so mail apps don't
+    turn it into a web link (the computer's certificate is its own, so a browser would only show
+    a warning). The phone app adds the https back."""
+    return url.split("://", 1)[-1].rstrip("/")
 
 
 def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMessage:
-    link = reconnect_link(url)
+    # No link into the app: Gmail removes links that aren't web addresses. The phone app fills in
+    # the address copied from this email instead.
+    address = shown_address(url)
     when = datetime.now().strftime("%B %-d at %-I:%M %p") if os.name != "nt" \
         else datetime.now().strftime("%B %#d at %#I:%M %p")
     if test:
@@ -219,23 +225,27 @@ def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMes
     else:
         opening = (f"Your home's internet address changed ({when}), so the Durham Listings app "
                    "can't find your computer while your phone is away from home.")
+    steps = [
+        "Press and hold the address below, then tap Copy.",
+        "Open the Durham Listings app and tap Enter new address. The copied address fills in "
+        "by itself.",
+        "Leave the API key empty and tap Connect.",
+    ]
+    picture = ("Or download the QR code picture attached to this email, open the app, tap "
+               "Use the QR code picture from the email, and pick it.")
     text = (
-        f"{opening}\n\n"
-        "On your phone, tap this link to reconnect:\n"
-        f"{link}\n\n"
-        "If tapping it doesn't open the app: copy the address below, open the app, tap "
-        "\"Enter details manually\", paste it as the server address and leave the API key empty.\n"
-        f"{url}\n\n"
-        "On your home Wi-Fi, the app finds the new address by itself.\n"
+        f"{opening}\n\nTo reconnect the phone app:\n"
+        + "".join(f"{i}. {step}\n" for i, step in enumerate(steps, 1))
+        + f"\n{address}\n\n{picture}\n\nOn your home Wi-Fi, the app finds the new address by "
+        "itself.\n"
     )
     html = (
-        f"<p>{opening}</p>"
-        "<p>On your phone, tap to reconnect:</p>"
-        f'<p><a href="{link}" style="display:inline-block;padding:10px 18px;background:#4a6cf7;'
-        'color:#fff;border-radius:6px;text-decoration:none;font-weight:bold">Reconnect the app</a></p>'
-        "<p>If tapping it doesn't open the app: copy the address below, open the app, tap "
-        "<b>Enter details manually</b>, paste it as the server address and leave the API key empty.</p>"
-        f'<p style="font-family:Consolas,monospace;font-size:15px">{url}</p>'
+        f"<p>{opening}</p><p>To reconnect the phone app:</p><ol>"
+        + "".join(f"<li>{step}</li>" for step in steps)
+        + "</ol>"
+        f'<p style="font-family:Consolas,monospace;font-size:20px;font-weight:bold;'
+        f'padding:10px 14px;background:#eef1ff;border-radius:6px;display:inline-block">{address}</p>'
+        f"<p>{picture}</p>"
         "<p>On your home Wi-Fi, the app finds the new address by itself.</p>"
     )
     msg = EmailMessage()
@@ -245,7 +255,22 @@ def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMes
     msg["To"] = to or sender
     msg.set_content(text)
     msg.add_alternative(html, subtype="html")
+    msg.add_attachment(address_qr_png(address), maintype="image", subtype="png",
+                       filename="durham-listings-address.png")
     return msg
+
+
+def address_qr_png(address: str) -> bytes:
+    """A QR code holding only the address ("host:port"). The phone app reads it to reconnect its
+    existing pairing; it carries no key, so the email is no more sensitive than the address."""
+    import qrcode
+    from io import BytesIO
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=16, border=4)
+    qr.add_data(address)
+    qr.make(fit=True)
+    buf = BytesIO()
+    qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _scrub(text: str, password: str, user: str = "") -> str:
@@ -261,12 +286,39 @@ def _scrub(text: str, password: str, user: str = "") -> str:
     return re.sub(r"(AUTH\s+(PLAIN|LOGIN|XOAUTH2)\s+)\S+", r"\1•••", text, flags=re.I)
 
 
+def _open_socket(host: str, port: int, timeout: float) -> socket.socket:
+    """Connect over IPv4 first: on many home networks IPv6 has no route out, and each IPv6
+    attempt would otherwise hang for the whole timeout before IPv4 is tried."""
+    infos = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    infos.sort(key=lambda i: i[0] != socket.AF_INET)
+    last: Optional[OSError] = None
+    for family, kind, proto, _, addr in infos:
+        sock = socket.socket(family, kind, proto)
+        sock.settimeout(min(timeout, CONNECT_TIMEOUT))
+        try:
+            sock.connect(addr)
+        except OSError as e:
+            last = e
+            sock.close()
+            continue
+        sock.settimeout(timeout)
+        return sock
+    raise last or OSError(f"{host} has no address")
+
+
 def _connect(host: str, port: int) -> smtplib.SMTP:
     context = ssl.create_default_context()  # checks the server's certificate and name
     if port == 465:
-        server = smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=context)
+        class SSLServer(smtplib.SMTP_SSL):
+            def _get_socket(self, host, port, timeout):
+                return self.context.wrap_socket(_open_socket(host, port, timeout),
+                                                server_hostname=self._host)
+        server = SSLServer(host, port, timeout=TIMEOUT, context=context)
     else:
-        server = smtplib.SMTP(host, port, timeout=TIMEOUT)
+        class Server(smtplib.SMTP):
+            def _get_socket(self, host, port, timeout):
+                return _open_socket(host, port, timeout)
+        server = Server(host, port, timeout=TIMEOUT)
         try:
             server.starttls(context=context)  # raises when the server can't encrypt
         except Exception:
@@ -278,6 +330,19 @@ def _connect(host: str, port: int) -> smtplib.SMTP:
     return server
 
 
+def _login(server: smtplib.SMTP, user: str, password: str) -> None:
+    """Sign in with one method only. smtplib's login() tries the next method after a refusal,
+    and Gmail hangs up on the second try, which hid its "password not accepted" answer behind
+    "Connection unexpectedly closed"."""
+    server.ehlo_or_helo_if_needed()
+    methods = server.esmtp_features.get("auth", "").upper().split()
+    method = next((m for m in ("PLAIN", "LOGIN") if m in methods), None)
+    if not method:
+        raise MailError("The mail server doesn't take a password sign-in.")
+    server.user, server.password = user, password
+    server.auth(method, getattr(server, "auth_" + method.lower()))  # raises on a refusal
+
+
 def _auth_problem(state: dict, host: str) -> str:
     domain = state["email"].rsplit("@", 1)[-1].lower()
     if domain in MICROSOFT or host == "smtp-mail.outlook.com":
@@ -285,6 +350,10 @@ def _auth_problem(state: dict, host: str) -> str:
                 "apps send email after signing in with Microsoft, which this app can't do yet. "
                 "Instead, send from another account (such as Gmail) and put your Hotmail address "
                 "in \"Send to\".")
+    if host == "smtp.gmail.com":
+        return ("Gmail didn't accept the app password. Make a new one at "
+                "myaccount.google.com/apppasswords (2-Step Verification must be on), paste all "
+                "16 letters here, and check the email address is the same Google account.")
     return ("The email account didn't accept the password. Check the address, and that the "
             "password is an app password made in the account's security settings, not the "
             "account's own password.")
@@ -307,7 +376,7 @@ def _send(state: dict, msg: EmailMessage) -> None:
             continue  # not this server: try the next
         try:
             with server:
-                server.login(state["email"], password)
+                _login(server, state["email"], password)
                 server.send_message(msg)
         except smtplib.SMTPAuthenticationError:
             # The server is right but turned the password down: stop here rather than hand the

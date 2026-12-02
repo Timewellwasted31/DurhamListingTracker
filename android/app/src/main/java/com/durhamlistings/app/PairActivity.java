@@ -2,7 +2,23 @@ package com.durhamlistings.app;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.widget.Toast;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.google.android.material.textfield.TextInputLayout;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
+import com.google.zxing.RGBLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+import java.io.InputStream;
+import java.util.EnumMap;
+import java.util.Map;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
@@ -35,7 +51,11 @@ public class PairActivity extends AppCompatActivity {
     private View groupQr, groupManual, groupUnreachable;
     private TextInputEditText inputServerUrl, inputApiKey;
     private TextView txtError;
-    private MaterialButton btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode;
+    private MaterialButton btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode, btnNewAddress, btnScanPicture,
+            btnAddressPicture;
+    private TextInputLayout layoutApiKey;
+    // Paired from a picture of the QR code: remind the user to delete it, since it holds the key
+    private boolean fromPicture;
     private Mode mode = Mode.QR;
     private CharSequence busyLabel;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -49,10 +69,13 @@ public class PairActivity extends AppCompatActivity {
     private final ActivityResultLauncher<ScanOptions> qrLauncher =
             registerForActivityResult(new ScanContract(), this::onQrResult);
 
+    private final ActivityResultLauncher<String> pictureLauncher =
+            registerForActivityResult(new ActivityResultContracts.GetContent(), this::onPicture);
+
     private final OnBackPressedCallback backToQr = new OnBackPressedCallback(false) {
         @Override
         public void handleOnBackPressed() {
-            showMode(Mode.QR);
+            showMode(isPaired() ? Mode.UNREACHABLE : Mode.QR);
         }
     };
 
@@ -101,6 +124,35 @@ public class PairActivity extends AppCompatActivity {
         return secureAddress(link.getQueryParameter("url"));
     }
 
+    /** The address copied from the computer's email fills in by itself (mail apps such as
+     *  Gmail won't open a link straight into the app). Read only when the user taps. */
+    private void fillFromClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            ClipData clip = cm != null ? cm.getPrimaryClip() : null;
+            if (clip == null || clip.getItemCount() == 0) return;
+            String found = findAddress(String.valueOf(clip.getItemAt(0).coerceToText(this)));
+            if (found != null) inputServerUrl.setText(found);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** The first secure server address in a piece of text, such as a copied sentence. */
+    static String findAddress(String text) {
+        if (text == null) return null;
+        for (String word : text.split("[\\s<>\"']+")) {
+            word = word.replaceAll("[.,;)]+$", "");
+            // The email shows "host:port" (no https://, so mail apps don't make it a web link)
+            if (word.matches("[A-Za-z0-9.-]+:\\d{1,5}/?")) word = "https://" + word;
+            // Gmail turns "host:port" into an http:// link, and copying it copies that. The
+            // computer only takes a pairing over https, checked against its certificate.
+            if (word.regionMatches(true, 0, "http://", 0, 7)) word = "https://" + word.substring(7);
+            String found = secureAddress(word);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
     /** "https://host:port" from what was typed, pasted or linked, or null if it isn't one. */
     static String secureAddress(String text) {
         if (text == null) return null;
@@ -141,12 +193,27 @@ public class PairActivity extends AppCompatActivity {
         btnRetry = findViewById(R.id.btnRetry);
         btnForget = findViewById(R.id.btnForget);
         btnToggleMode = findViewById(R.id.btnToggleMode);
+        btnNewAddress = findViewById(R.id.btnNewAddress);
+        btnScanPicture = findViewById(R.id.btnScanPicture);
+        btnAddressPicture = findViewById(R.id.btnAddressPicture);
+        layoutApiKey = findViewById(R.id.layoutApiKey);
 
         btnScanQr.setOnClickListener(v -> startQrScan());
         btnConnect.setOnClickListener(v -> manualConnect());
         btnRetry.setOnClickListener(v -> verifyAndLaunch(savedUrls, savedKey, savedFp, btnRetry));
         btnForget.setOnClickListener(v -> confirmForget());
-        btnToggleMode.setOnClickListener(v -> showMode(mode == Mode.MANUAL ? Mode.QR : Mode.MANUAL));
+        btnToggleMode.setOnClickListener(v -> showMode(mode != Mode.MANUAL ? Mode.MANUAL
+                : isPaired() ? Mode.UNREACHABLE : Mode.QR));
+        btnNewAddress.setOnClickListener(v -> {
+            showMode(Mode.MANUAL);
+            fillFromClipboard();
+        });
+        btnScanPicture.setOnClickListener(v -> pictureLauncher.launch("image/*"));
+        btnAddressPicture.setOnClickListener(v -> pictureLauncher.launch("image/*"));
+    }
+
+    private boolean isPaired() {
+        return !savedKey.isEmpty() && !savedFp.isEmpty();
     }
 
     private void showMode(Mode next) {
@@ -155,7 +222,10 @@ public class PairActivity extends AppCompatActivity {
         groupManual.setVisibility(next == Mode.MANUAL ? View.VISIBLE : View.GONE);
         groupUnreachable.setVisibility(next == Mode.UNREACHABLE ? View.VISIBLE : View.GONE);
         btnToggleMode.setVisibility(next == Mode.UNREACHABLE ? View.GONE : View.VISIBLE);
-        btnToggleMode.setText(next == Mode.MANUAL ? R.string.back_to_qr : R.string.enter_manually);
+        btnToggleMode.setText(next != Mode.MANUAL ? R.string.enter_manually
+                : isPaired() ? R.string.back : R.string.back_to_qr);
+        // Paired: a new address is enough, the saved key and certificate still apply
+        layoutApiKey.setHint(isPaired() ? R.string.api_key_keep_hint : R.string.api_key_hint);
         txtError.setVisibility(View.GONE);
         backToQr.setEnabled(next == Mode.MANUAL);
     }
@@ -173,9 +243,77 @@ public class PairActivity extends AppCompatActivity {
 
     private void onQrResult(ScanIntentResult result) {
         if (result.getContents() == null) return;
+        fromPicture = false;
+        useQr(result.getContents());
+    }
 
+    /** A picture of the QR code, such as a screenshot taken through remote desktop while away
+     *  from the computer. */
+    private void onPicture(Uri picture) {
+        if (picture == null) return;
+        executor.execute(() -> {
+            String contents = readQr(picture);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (contents == null) {
+                    showError(getString(R.string.no_qr_in_picture));
+                } else {
+                    fromPicture = true;
+                    useQr(contents);
+                }
+            });
+        });
+    }
+
+    private String readQr(Uri picture) {
         try {
-            JSONObject json = new JSONObject(result.getContents());
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream in = getContentResolver().openInputStream(picture)) {
+                BitmapFactory.decodeStream(in, null, bounds);
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = 1;
+            while (Math.max(bounds.outWidth, bounds.outHeight) / opts.inSampleSize > 3000) opts.inSampleSize *= 2;
+            Bitmap bmp;
+            try (InputStream in = getContentResolver().openInputStream(picture)) {
+                bmp = BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (bmp == null) return null;
+            int w = bmp.getWidth(), h = bmp.getHeight();
+            int[] px = new int[w * h];
+            bmp.getPixels(px, 0, w, 0, 0, w, h);
+            bmp.recycle();
+            Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
+            hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
+            hints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
+            return new QRCodeReader().decode(
+                    new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(w, h, px))), hints).getText();
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    private void useQr(String contents) {
+        // The QR code in the computer's new-address email holds only the address: the pairing's
+        // key and certificate, which the computer must still match, stay the phone's own
+        if (!contents.trim().startsWith("{")) {
+            String address = findAddress(contents);
+            if (address == null) {
+                showError(getString(R.string.invalid_qr));
+            } else if (!isPaired()) {
+                showError(getString(R.string.address_qr_needs_pairing));
+            } else {
+                fromPicture = false;  // no key in it, so nothing to delete
+                List<String> urls = new ArrayList<>(Collections.singletonList(address));
+                for (String u : savedUrls) if (!urls.contains(u)) urls.add(u);
+                verifyAndLaunch(urls, savedKey, savedFp,
+                        mode == Mode.UNREACHABLE ? btnAddressPicture : btnScanQr);
+            }
+            return;
+        }
+        try {
+            JSONObject json = new JSONObject(contents);
             String key = json.optString("key", "");
             String fp = ServerLink.normalize(json.optString("fp", ""));
 
@@ -205,7 +343,7 @@ public class PairActivity extends AppCompatActivity {
 
         // A new address for the paired computer (from its email): keep the pairing's key and
         // certificate, which the computer must still match
-        String emailed = secureAddress(text);
+        String emailed = findAddress(text);
         if (key.isEmpty() && emailed != null && !savedKey.isEmpty() && !savedFp.isEmpty()) {
             List<String> urls = new ArrayList<>(Collections.singletonList(emailed));
             for (String u : savedUrls) if (!urls.contains(u)) urls.add(u);
@@ -278,6 +416,7 @@ public class PairActivity extends AppCompatActivity {
                     intent.putExtra("server_url", reached.url);
                     intent.putExtra("api_key", apiKey);
                     intent.putExtra("cert_fp", fp);
+                    if (fromPicture) Toast.makeText(this, R.string.delete_qr_picture, Toast.LENGTH_LONG).show();
                     startActivity(intent);
                     finish();
                 } else if (trigger == null) {
@@ -295,7 +434,8 @@ public class PairActivity extends AppCompatActivity {
     }
 
     private void setBusy(MaterialButton trigger, boolean busy) {
-        for (MaterialButton b : new MaterialButton[]{btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode}) {
+        for (MaterialButton b : new MaterialButton[]{btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode,
+                btnNewAddress, btnScanPicture, btnAddressPicture}) {
             b.setEnabled(!busy);
         }
         if (busy) {
