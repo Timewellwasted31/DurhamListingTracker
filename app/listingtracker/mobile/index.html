@@ -1321,7 +1321,7 @@ function renderDetail() {
       ${forecastHtml}
       ${historyHtml}
 
-      <a class="detail-link" href="${escHtml(d.url)}" target="_blank" rel="noopener">View on ${escHtml(d.site)}</a>
+      <a class="detail-link" href="${escHtml(d.url)}" target="_blank" rel="noopener" onclick="return openSite(event, this.href)">View on ${escHtml(d.site)}</a>
     </div>`;
 
   renderTabs();
@@ -2001,6 +2001,20 @@ function daysBetween(a, b) { return Math.round((toDate(b) - toDate(a)) / 8640000
 function signedMoney(n) { return (n < 0 ? '&minus;' : '+') + formatPrice(Math.abs(n)); }
 function pct(part, whole) { return (Math.abs(part) / whole * 100).toFixed(1) + '%'; }
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+// "View on Strata": the Android app opens the site with the computer's sign-in for it, so the
+// site shows what it shows members. An older app, or a plain browser, just follows the link.
+let openingSite = false;
+function openSite(ev, url) {
+  if (!(window.AndroidApp && typeof AndroidApp.openSite === 'function')) return true;
+  ev.preventDefault();
+  if (openingSite) return false;
+  openingSite = true;
+  apiFetch('/api/site-sign-in?url=' + encodeURIComponent(url))
+    .then(signIn => JSON.stringify(signIn || {}), () => '')
+    .then(signIn => { openingSite = false; AndroidApp.openSite(url, signIn); });
+  return false;
+}
+
 function escHtml(s) {
   return s == null ? '' : String(s).replace(/[&<>"']/g, c => HTML_ESCAPES[c]);
 }

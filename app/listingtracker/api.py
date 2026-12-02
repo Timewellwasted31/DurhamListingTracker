@@ -373,6 +373,39 @@ def map_tile(z: int, x: int, y: int, _=Depends(verify_api_key)):
     return Response(content=data, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
+@app.get("/api/site-sign-in")
+def site_sign_in(url: str, request: Request, _=Depends(verify_api_key)):
+    """The computer's saved sign-in for a listing's site (siteaccounts), so that "View on Strata"
+    on the phone opens the site already signed in. Empty when the computer isn't signed in there.
+    Only the site's own cookies and page storage are sent (never another site's, such as a Google
+    account used to sign in to it), and only over the phone's encrypted, pinned connection."""
+    from listingtracker import siteaccounts
+
+    if request.url.scheme != "https":
+        raise HTTPException(status_code=403, detail="Sign-ins are only sent over HTTPS")
+    site = siteaccounts.site_for_url(url)
+    if not site or not siteaccounts.is_signed_in(site.key):
+        return {}
+    state = siteaccounts.load_session(site.key)
+    if not state:
+        return {}
+    state = siteaccounts.keep_only(state, site)
+    logger.info("Phone opened %s with the computer's sign-in", site.name)
+    return Response(
+        content=json.dumps({
+            "site": site.name,
+            "domains": list(site.domains),
+            "cookies": [{k: c.get(k) for k in ("name", "value", "domain", "path", "expires",
+                                               "secure", "httpOnly", "sameSite")}
+                        for c in state["cookies"]],
+            "storage": {o["origin"]: {i["name"]: i["value"] for i in o.get("localStorage") or []}
+                        for o in state["origins"] if o.get("localStorage")},
+        }),
+        media_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _building_sales(lst, snap) -> Optional[dict]:
     """What other units in the building sold for (strata.ca), or None if it hasn't been read."""
     from listingtracker import buildingsales
