@@ -403,7 +403,13 @@ class RemoteAccess:
         self.external_ip, self.external_port = external_ip, external_port
 
         if _is_public(external_ip):
-            self._set("ok", f"Reachable from anywhere at https://{external_ip}:{external_port}")
+            url = f"https://{external_ip}:{external_port}"
+            self._set("ok", f"Reachable from anywhere at {url}")
+            try:  # the phone can't find a changed address away from home: email it to the user
+                from listingtracker import addressmail
+                addressmail.on_address(url)
+            except Exception as e:
+                logger.warning("Address email check failed: %s", e)
         else:
             self._set("cgnat", (
                 f"The router's own address ({external_ip or 'unknown'}) is not a public one, "

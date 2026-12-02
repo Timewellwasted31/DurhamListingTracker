@@ -2,6 +2,7 @@ package com.durhamlistings.app;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.TextView;
@@ -42,6 +43,8 @@ public class PairActivity extends AppCompatActivity {
     private List<String> savedUrls = Collections.emptyList();
     private String savedKey = "";
     private String savedFp = "";
+    // Opened from the link in the computer's new-address email
+    private boolean fromLink;
 
     private final ActivityResultLauncher<ScanOptions> qrLauncher =
             registerForActivityResult(new ScanContract(), this::onQrResult);
@@ -64,6 +67,21 @@ public class PairActivity extends AppCompatActivity {
         savedFp = prefs.getString(ServerLink.KEY_FP, "");
 
         boolean paired = !savedUrls.isEmpty() && !savedKey.isEmpty();
+        String emailed = reconnectAddress(getIntent().getData());
+        if (emailed != null) {
+            fromLink = true;
+            if (!paired || savedFp.isEmpty()) {
+                showPairScreen();
+                showMode(Mode.QR);
+                showError(getString(R.string.link_needs_pairing));
+                return;
+            }
+            // The emailed address first, then every address the phone knows
+            List<String> urls = new ArrayList<>(Collections.singletonList(emailed));
+            for (String u : savedUrls) if (!urls.contains(u)) urls.add(u);
+            verifyAndLaunch(urls, savedKey, savedFp, null);
+            return;
+        }
         if (paired && !getIntent().getBooleanExtra(EXTRA_CONNECTION_LOST, false)) {
             verifyAndLaunch(savedUrls, savedKey, savedFp, null);
             return;
@@ -71,6 +89,31 @@ public class PairActivity extends AppCompatActivity {
 
         showPairScreen();
         showMode(paired ? Mode.UNREACHABLE : Mode.QR);
+    }
+
+    /** The server address in a "durhamlistings://reconnect?url=https://..." link, or null. Only a
+     *  secure address is taken: the phone checks it against the paired computer's certificate
+     *  before sending anything, so a link from anyone else can't lead it to another server. */
+    static String reconnectAddress(Uri link) {
+        if (link == null || !"durhamlistings".equals(link.getScheme()) || !"reconnect".equals(link.getHost())) {
+            return null;
+        }
+        return secureAddress(link.getQueryParameter("url"));
+    }
+
+    /** "https://host:port" from what was typed, pasted or linked, or null if it isn't one. */
+    static String secureAddress(String text) {
+        if (text == null) return null;
+        text = text.trim();
+        if (text.startsWith("durhamlistings://")) return reconnectAddress(Uri.parse(text));
+        Uri u = Uri.parse(text);
+        String path = u.getPath();
+        if (!"https".equals(u.getScheme()) || u.getHost() == null || u.getHost().isEmpty()
+                || u.getUserInfo() != null || (path != null && !path.isEmpty() && !"/".equals(path))
+                || u.getQuery() != null || u.getFragment() != null) {
+            return null;
+        }
+        return "https://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
     private static List<String> loadUrls(SharedPreferences prefs) {
@@ -160,6 +203,16 @@ public class PairActivity extends AppCompatActivity {
         String text = inputServerUrl.getText() != null ? inputServerUrl.getText().toString().trim() : "";
         String key = inputApiKey.getText() != null ? inputApiKey.getText().toString().trim() : "";
 
+        // A new address for the paired computer (from its email): keep the pairing's key and
+        // certificate, which the computer must still match
+        String emailed = secureAddress(text);
+        if (key.isEmpty() && emailed != null && !savedKey.isEmpty() && !savedFp.isEmpty()) {
+            List<String> urls = new ArrayList<>(Collections.singletonList(emailed));
+            for (String u : savedUrls) if (!urls.contains(u)) urls.add(u);
+            verifyAndLaunch(urls, savedKey, savedFp, btnConnect);
+            return;
+        }
+
         if (text.isEmpty() || key.isEmpty()) {
             showError("Please enter both the server address and API key.");
             return;
@@ -220,6 +273,8 @@ public class PairActivity extends AppCompatActivity {
                             .apply();
 
                     Intent intent = new Intent(this, WebViewActivity.class);
+                    // From the email's link: replace the app's screens left from before
+                    if (fromLink) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                     intent.putExtra("server_url", reached.url);
                     intent.putExtra("api_key", apiKey);
                     intent.putExtra("cert_fp", fp);
@@ -228,6 +283,7 @@ public class PairActivity extends AppCompatActivity {
                 } else if (trigger == null) {
                     showPairScreen();
                     showMode(Mode.UNREACHABLE);
+                    if (fromLink) showError(getString(R.string.link_failed));
                 } else {
                     setBusy(trigger, false);
                     showError(getString(trigger == btnScanQr ? R.string.qr_connect_failed

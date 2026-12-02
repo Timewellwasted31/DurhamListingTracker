@@ -21,7 +21,9 @@
     <string name="disconnect_message">The app will forget this server. To connect again, scan the QR code in the desktop app.</string>
     <string name="forget_server">Forget this server</string>
     <string name="unreachable_title">Can\'t reach your server</string>
-    <string name="server_unreachable">Make sure your computer is on and Durham Listing Tracker is running, then try again.</string>
+    <string name="server_unreachable">Make sure your computer is on and Durham Listing Tracker is running, then try again. If your computer emailed you a new address, tap the link in that email.</string>
+    <string name="link_needs_pairing">Pair the app with your computer first (scan the QR code), then the link in the email can reconnect it.</string>
+    <string name="link_failed">Couldn\'t reach your computer at the address in the email. It may have changed again: check for a newer email, or try again on your home Wi-Fi.</string>
     <string name="still_unreachable">Still can\'t reach it.</string>
     <string name="try_again">Try again</string>
     <string name="update_title">Update available</string>

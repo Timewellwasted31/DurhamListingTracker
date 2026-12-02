@@ -172,6 +172,15 @@ def _crypt(data: bytes, protect: bool) -> bytes:
         ctypes.windll.kernel32.LocalFree(out.pbData)
 
 
+def protect(data: bytes) -> bytes:
+    """Encrypt for this Windows account on this computer."""
+    return _crypt(data, protect=True)
+
+
+def unprotect(data: bytes) -> bytes:
+    return _crypt(data, protect=False)
+
+
 def keep_only(state: dict, site: Site) -> dict:
     """The parts of a browser's storage that belong to the site (not, say, a Google sign-in)."""
     cookies = [c for c in state.get("cookies") or [] if _on_domain(c.get("domain", ""), site.domains)]
