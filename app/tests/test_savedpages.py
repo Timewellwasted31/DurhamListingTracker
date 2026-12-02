@@ -17,6 +17,10 @@ class StubAdapter:
             out.update(list_date="2026-06-01", price_history=[("2026-06-01", 500000.0)])
         if "sales" in html:
             out["past_sales"] = [("2015-05-11", 338800.0)]
+        if "fees" in html:
+            out["fee_includes"] = "Heat, Water"
+        elif "silent" in html:
+            out["fee_includes"] = None
         return out
 
     def extract_images(self, html, url=""):
@@ -51,7 +55,8 @@ def env(tmp_path, monkeypatch):
 def test_refresh_fills_each_kind_of_data_a_page_has(env):
     full = env("https://example.com/1", "photos history sales")
     bare = env("https://example.com/2", "nothing")
-    assert savedpages.refresh() == {"price history": 1, "earlier sales": 1, "photos": 1, "area sales": 0}
+    assert savedpages.refresh() == {"price history": 1, "earlier sales": 1, "photos": 1, "area sales": 0,
+                                    "fee inclusions": 0}
     assert len(db.get_listing_images(full)) == 2
     assert db.get_price_histories(full)[full][0] == "2026-06-01"
     assert db.get_past_sales() == {full: [("2015-05-11", 338800.0)]}
@@ -67,7 +72,8 @@ def test_refresh_reads_the_newest_page(env):
 def test_refresh_runs_once_per_version(env, monkeypatch):
     env("https://example.com/1", "photos")
     assert savedpages.refresh()["photos"] == 1
-    assert savedpages.refresh() == {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0}
+    assert savedpages.refresh() == {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0,
+                                    "fee inclusions": 0}
     monkeypatch.setattr(savedpages, "PAGE_DATA_VERSION", savedpages.PAGE_DATA_VERSION + 1)
     env("https://example.com/2", "photos")
     assert savedpages.refresh()["photos"] == 1  # a new version reads every page again
@@ -78,3 +84,18 @@ def test_existing_photos_are_kept(env):
     db.save_listing_images(lid, ["https://cdn.example/original.jpg"])
     savedpages.refresh()
     assert [i["url"] for i in db.get_listing_images(lid)] == ["https://cdn.example/original.jpg"]
+
+
+def test_refresh_replaces_what_older_readers_took_for_the_fee_inclusions(env):
+    def with_snapshot(url, html, junk):
+        lid = env(url, html)
+        db.add_snapshot(Snapshot(listing_id=lid, status=Status.FOR_SALE, fee_includes=junk))
+        return lid
+
+    read = with_snapshot("https://example.com/1", "fees", "in Maintenance Fees")
+    silent = with_snapshot("https://example.com/2", "silent", "in Maintenance Fees")
+    untouched = with_snapshot("https://example.com/3", "nothing", "Water")
+    assert savedpages.refresh()["fee inclusions"] == 1
+    assert db.get_latest_snapshot(read).fee_includes == "Heat, Water"
+    assert db.get_latest_snapshot(silent).fee_includes is None
+    assert db.get_latest_snapshot(untouched).fee_includes == "Water"

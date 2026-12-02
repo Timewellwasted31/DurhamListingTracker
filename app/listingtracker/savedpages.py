@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 # refreshed once from its newest saved page, the next time the app starts.
 #   1: site price history   2: Wahi photos, earlier sales   3: area sales, Wahi and Strata home types
 #   4: leases no longer counted as earlier sales
-PAGE_DATA_VERSION = 4
+#   5: what the maintenance fee covers, read properly on Strata and condos.ca
+PAGE_DATA_VERSION = 5
 STATE_KEY = "page_data_version"
 
 
@@ -43,7 +44,7 @@ def refresh(force: bool = False) -> dict[str, int]:
     from listingtracker import db
     from listingtracker.fetcher import get_adapter_for_url
 
-    filled = {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0}
+    filled = {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0, "fee inclusions": 0}
     if not force and db.get_state(STATE_KEY) == str(PAGE_DATA_VERSION):
         return filled
     has_photos = set(db.get_first_image_urls())
@@ -67,6 +68,9 @@ def refresh(force: bool = False) -> dict[str, int]:
                 filled["area sales"] += len(parsed["area_sales"])
             if parsed.get("property_type"):
                 db.fill_missing_property_type(listing_id, parsed["property_type"])
+            if "fee_includes" in parsed:  # replaces what older readers took, junk included
+                db.set_fee_includes(listing_id, parsed["fee_includes"] or None)
+                filled["fee inclusions"] += bool(parsed["fee_includes"])
             if listing_id not in has_photos:
                 urls = adapter.extract_images(html, url=url)
                 if urls:

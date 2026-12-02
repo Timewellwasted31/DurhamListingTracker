@@ -87,7 +87,7 @@ class CondosAdapter(SiteAdapter):
             self._extract(html, errors, None, r'(\d+)\s*(?:days?\s*on\s*market|DOM)')
         )
         result["broker"] = self._extract(html, errors, None, r'(?:Listed by|Brokerage)\s*:?\s*([^<\n]{3,80})')
-        result["fee_includes"] = self._extract(html, errors, None, r'(?:Fee\s*Includes?|Included)\s*:?\s*([^<\n]{3,200})')
+        result["fee_includes"] = self._fee_includes(html)
         result["year_built"] = self._safe_int(
             self._extract(html, errors, None,
                           r'"yearBuilt"\s*:\s*"?(\d{4})"?',
@@ -98,6 +98,20 @@ class CondosAdapter(SiteAdapter):
             result["power_of_sale"] = True
         result["parse_errors"] = "; ".join(errors) if errors else None
         return result
+
+    @staticmethod
+    def _fee_includes(html: str) -> Optional[str]:
+        """The items under "Included in Maintenance Fees", as "Cable TV, Heat, Hydro"; None when the
+        page has no such list."""
+        from html import unescape
+        m = re.search(r'>\s*Included in Maintenance Fees?\s*</h\d>(.*?)(?:<h[1-6][\s>]|$)', html, re.S | re.I)
+        if not m:
+            return None
+        block = m.group(1)
+        items = (re.findall(r'class="[^"]*CopyContDiv[^"]*"[^>]*>([^<]+)<', block)
+                 or re.findall(r'<div[^>]*>([^<>]{2,40})</div>', block))
+        items = [unescape(i).strip() for i in items if i.strip()]
+        return ", ".join(dict.fromkeys(items)) or None
 
     def _extract(self, html: str, errors: list, field_name: Optional[str], *patterns: str) -> Optional[str]:
         for p in patterns:

@@ -120,10 +120,13 @@ def highlights(snap: Snapshot, days_on_market: Optional[int]) -> list[tuple[str,
 
 
 def utilities(snap: Snapshot) -> list[tuple[str, str]]:
-    """What the maintenance fee covers; "Included" / "Not Included" for each utility."""
+    """What the maintenance fee covers; "Included" / "Not Included" for each utility, or "—" when
+    the listing doesn't say what the fee covers."""
     inc = (snap.fee_includes or "").lower()
 
     def covered(word: str) -> str:
+        if not inc:
+            return "—"
         return INCLUDED if word in inc else NOT_INCLUDED
 
     return [
@@ -131,7 +134,7 @@ def utilities(snap: Snapshot) -> list[tuple[str, str]]:
         ("Heat", covered("heat")),
         ("Water", covered("water")),
         ("Air Conditioning", covered("air")),
-        ("Parking", clean_field(snap.parking) if snap.parking else NOT_INCLUDED),
+        ("Parking", clean_field(snap.parking) if snap.parking else covered("parking")),
         ("Building Insurance", covered("insurance")),
         ("Ensuite Laundry", snap.ensuite_laundry or "—"),
     ]

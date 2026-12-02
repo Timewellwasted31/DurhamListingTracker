@@ -1018,6 +1018,17 @@ def fill_missing_property_type(listing_id: int, property_type: str) -> None:
         conn.commit()
 
 
+def set_fee_includes(listing_id: int, fee_includes: Optional[str]) -> None:
+    """Set what the latest snapshot says the maintenance fee covers."""
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE snapshots SET fee_includes = ? WHERE id = "
+            "(SELECT MAX(id) FROM snapshots WHERE listing_id = ?)",
+            (fee_includes, listing_id),
+        )
+        conn.commit()
+
+
 def get_state(key: str) -> Optional[str]:
     with _connect() as conn:
         row = conn.execute("SELECT value FROM app_state WHERE key = ?", (key,)).fetchone()

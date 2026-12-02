@@ -512,18 +512,31 @@ class StrataAdapter(SiteAdapter):
                 return name
         return None
 
-    @staticmethod
-    def _fee_includes(html: str) -> Optional[str]:
+    # The rows of the listing's Inclusions tab that say whether the fee covers something
+    INCLUSION_ROWS = ("Hydro", "Heat", "Water", "Air Conditioning", "Parking", "Building Insurance")
+
+    @classmethod
+    def _fee_includes(cls, html: str) -> Optional[str]:
+        """What the maintenance fee covers, as "Hydro, Heat, Water", or "None" when the page says it
+        covers none of them; None when the page doesn't say."""
+        from html import unescape
+        rows = {}
+        for label, value in re.findall(
+                r'<span[^>]*>([^<]{2,40})</span>\s*</dt>\s*<dd[^>]*>(.*?)</dd>', html, re.S):
+            rows.setdefault(unescape(label).strip(), unescape(re.sub(r'<[^>]+>', '', value)).strip())
+        known = [k for k in cls.INCLUSION_ROWS if rows.get(k) in ("Included", "Not Included")]
+        if known:
+            return ", ".join(k for k in known if rows[k] == "Included") or "None"
         names = re.findall(
             r'"name"\s*:\s*"Maintenance fee includes\s+([^"\\]+)"',
             html, re.IGNORECASE,
         )
         if names:
             return ", ".join(names)
-        m = re.search(r'(?:Fee\s+Includes?)\s*:?\s*([^<\n]{3,200})', html, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-        return None
+        # A labelled list ("Fee Includes: Heat, Water"); without the colon it is a sentence in the
+        # description ("the maintenance fee includes utilities, cable and..."), not a list
+        m = re.search(r'Fee\s+Includes?\s*:\s*([^<\n]{3,200})', html, re.IGNORECASE)
+        return m.group(1).strip() if m else None
 
     # --- DOM / HTML fallback extractors ---
 
