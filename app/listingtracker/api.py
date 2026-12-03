@@ -16,7 +16,6 @@ import argparse
 import asyncio
 import functools
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -79,10 +78,30 @@ _http_port: int = HTTP_PORT
 _remote = None  # listingtracker.remote.RemoteAccess once main() has started HTTPS
 
 
-async def verify_api_key(request: Request):
-    key = request.headers.get("X-API-Key")
-    if not key or not hmac.compare_digest(key, api_key()):
+async def verify_api_key(request: Request) -> str:
+    """Any paired phone: the owner's key, or one shared with someone (accesskeys). Returns the
+    key's role, which endpoints that change things check with require()."""
+    from listingtracker import accesskeys
+    found = accesskeys.identify(request.headers.get("X-API-Key") or "", api_key())
+    if not found:
         raise HTTPException(status_code=401, detail="Invalid or missing API key")
+    request.state.role, request.state.who, request.state.who_name = found
+    return found[0]
+
+
+def require(role: str):
+    """A phone whose key carries at least `role` (viewer < peer < admin)."""
+    from listingtracker import accesskeys
+
+    async def check(request: Request) -> str:
+        have = await verify_api_key(request)
+        if accesskeys.rank(have) < accesskeys.rank(role):
+            raise HTTPException(
+                status_code=403,
+                detail=f"This phone has {accesskeys.ROLE_LABELS[have]} access to these listings, "
+                       f"which doesn't include this.")
+        return have
+    return check
 
 
 def _compact(d: dict) -> dict:
@@ -125,8 +144,15 @@ for _path, _file, _cache, _media in (
 # API endpoints
 # ---------------------------------------------------------------------------
 
+def _private_finances(role: str) -> bool:
+    """A Viewer never sees the owner's personal information: their finances, nor figures worked
+    out from them (monthly cost, whether it qualifies, budgets, the Value and Offer tabs), which
+    would give them away; their notes on listings; or where they live and work (Commute)."""
+    return role == "viewer"
+
+
 @app.get("/api/listings")
-def list_listings(_=Depends(verify_api_key)):
+def list_listings(role: str = Depends(verify_api_key)):
     """Every active listing in summary form; the page filters, sorts and totals them itself."""
     from listingtracker.db import (
         get_all_listings, get_all_latest_snapshots, get_first_image_urls, get_past_sales,
@@ -151,13 +177,17 @@ def list_listings(_=Depends(verify_api_key)):
         est = None if bought else purchaseprice.estimate(purchaseprice.home_for(lst, snap, guesser), pool)
         card = _summary(lst, snap, images.get(lst.id), bought, est,
                         own_sale(sales.get(lst.id, []), list_dates.get(lst.id), snap.status) if snap else None)
-        card.update(_compact(_money(snap, cfg)))
+        money = _money(snap, cfg)
+        if _private_finances(role):
+            money = {"pos": money.get("pos")}
+        card.update(_compact(money))
         change = changed.get(lst.id)
         if change:  # what the last check found: {"rank", "label", "changes"}
             card["change"] = {"rank": lastcheck.rank(change), "label": lastcheck.label(change),
                               "changes": change.get("changes") or []}
         cards.append(card)
-    return {"listings": cards, "buyer": _buyer_summary(cfg, profile), "changes_at": changes_at}
+    buyer = {} if _private_finances(role) else _buyer_summary(cfg, profile)
+    return {"listings": cards, "buyer": buyer, "changes_at": changes_at}
 
 
 def _buyer():
@@ -239,7 +269,7 @@ def _summary(lst, snap, image_url, bought, estimate=None, sold=None) -> dict:
 
 
 @app.get("/api/listings/{listing_id}")
-def get_listing(listing_id: int, _=Depends(verify_api_key)):
+def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
     from listingtracker.db import get_listing_by_id, get_snapshots_for_listing, get_listing_images, get_peer_stats
     from listingtracker.pricehistory import summarize
 
@@ -260,8 +290,15 @@ def get_listing(listing_id: int, _=Depends(verify_api_key)):
         sqft = snap.sqft_max or snap.sqft_min or 0
         peers = get_peer_stats(listing_id, lst.city, snap.beds, snap.list_price, sqft)
 
+    tabs = _tabs(lst, snap, prices.days_on_market) if snap else None
+    listing = asdict(lst)
+    if _private_finances(role):
+        if tabs:
+            tabs = {k: v for k, v in tabs.items()
+                    if k not in ("budget_target", "value", "offer", "commute")}
+        listing.pop("user_notes", None)
     return _compact({
-        **asdict(lst),
+        **listing,
         "snapshot": _snap_dict(snap) if snap else None,
         "list_date": prices.list_date,
         "days_on_market": prices.days_on_market,
@@ -271,11 +308,11 @@ def get_listing(listing_id: int, _=Depends(verify_api_key)):
         "bought": list(prices.bought) if prices.bought else None,
         "sold": list(prices.sold) if prices.sold else None,
         "bought_estimate": estimate.to_dict() if estimate else None,
-        "affordability": _affordability(snap, *_buyer()),
+        "affordability": None if _private_finances(role) else _affordability(snap, *_buyer()),
         "building_sales": _building_sales(lst, snap),
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "peer_stats": peers,
-        "tabs": _tabs(lst, snap, prices.days_on_market) if snap else None,
+        "tabs": tabs,
     })
 
 
@@ -307,7 +344,7 @@ def _tabs(lst, snap, dom) -> dict:
 
 
 @app.get("/api/listings/{listing_id}/offer")
-def offer_figures(listing_id: int, offer: float, down: float = 0, _=Depends(verify_api_key)):
+def offer_figures(listing_id: int, offer: float, down: float = 0, _=Depends(require("peer"))):
     """The Offer tab's figures for an offer price and down payment."""
     from listingtracker import detailtabs
     from listingtracker.db import get_latest_snapshot
@@ -334,7 +371,7 @@ def _route(route, current=None) -> Optional[dict]:
 
 
 @app.get("/api/listings/{listing_id}/commute")
-def commute(listing_id: int, _=Depends(verify_api_key)):
+def commute(listing_id: int, _=Depends(require("peer"))):
     """How far the listing is from where the buyer works and lives now (the Commute tab)."""
     from listingtracker import geo
     from listingtracker.db import get_listing_by_id
@@ -374,7 +411,7 @@ def map_tile(z: int, x: int, y: int, _=Depends(verify_api_key)):
 
 
 @app.get("/api/site-sign-in")
-def site_sign_in(url: str, request: Request, _=Depends(verify_api_key)):
+def site_sign_in(url: str, request: Request, _=Depends(require("admin"))):
     """The computer's saved sign-in for a listing's site (siteaccounts), so that "View on Strata"
     on the phone opens the site already signed in. Empty when the computer isn't signed in there.
     Only the site's own cookies and page storage are sent (never another site's, such as a Google
@@ -428,7 +465,7 @@ def _snap_dict(snap) -> dict:
 
 
 @app.post("/api/listings/{listing_id}/favorite")
-def toggle_favorite(listing_id: int, _=Depends(verify_api_key)):
+def toggle_favorite(listing_id: int, _=Depends(require("peer"))):
     from listingtracker.db import toggle_favorite as db_toggle
 
     return {"listing_id": listing_id, "favorited": db_toggle(listing_id)}
@@ -492,7 +529,7 @@ async def client_errors(request: Request, _=Depends(verify_api_key)):
 
 
 @app.post("/api/scan-comparables")
-def scan_comparables(listing_id: Optional[int] = None, _=Depends(verify_api_key)):
+def scan_comparables(listing_id: Optional[int] = None, _=Depends(require("peer"))):
     """Rescan comparables: for the listing being looked at (whose building's newest sales, and its
     comparables' buildings', are then looked up in the background), or for all favorites."""
     from listingtracker.db import get_favorited_listings, get_listing_by_id
@@ -528,7 +565,7 @@ def operations_status(_=Depends(verify_api_key)):
 
 
 @app.post("/api/operations/{job}")
-def start_operation(job: str, _=Depends(verify_api_key)):
+def start_operation(job: str, _=Depends(require("peer"))):
     """Start "recheck" or "search", or "cancel" the running one. The desktop window runs it,
     so this needs the desktop app open; `--api` alone can't."""
     from listingtracker.operations import JOBS, operations
@@ -548,13 +585,13 @@ PROFILE_SWITCH_WAIT = 5.0  # seconds to wait for the desktop window to apply a s
 
 
 @app.get("/api/profiles")
-def get_profiles(_=Depends(verify_api_key)):
+def get_profiles(_=Depends(require("peer"))):
     from listingtracker.profiles import get_active_profile_name, list_profiles
     return {"profiles": list_profiles(), "active": get_active_profile_name()}
 
 
 @app.post("/api/profiles/active")
-def set_profile(name: str = "", _=Depends(verify_api_key)):
+def set_profile(name: str = "", _=Depends(require("admin"))):
     """Switch the buyer profile ("" for none). The desktop window does it when it's open, as if
     picked in its profile menu, so the two never disagree; otherwise it's applied here."""
     import time
@@ -577,6 +614,214 @@ def set_profile(name: str = "", _=Depends(verify_api_key)):
             config.update(profile.to_finance_dict())
             save_config(config)
     return get_profiles()
+
+
+# ---------------------------------------------------------------------------
+# Comments and suggested offers (discussion): everyone reads, Peers and Admins write
+# ---------------------------------------------------------------------------
+
+def _who(request: Request) -> tuple[str, str, str]:
+    return request.state.role, request.state.who, request.state.who_name
+
+
+def _listing_or_404(listing_id: int):
+    from listingtracker.db import get_listing_by_id
+    lst = get_listing_by_id(listing_id)
+    if not lst:
+        raise HTTPException(status_code=404, detail="Listing not found")
+    return lst
+
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Expected JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected an object")
+    return body
+
+
+def _comments_view(listing_id: int, request: Request) -> dict:
+    from listingtracker import accesskeys, discussion
+    role, who, _ = _who(request)
+    out = []
+    for c in discussion.comments(listing_id):
+        mine = c["author_id"] == who
+        out.append({"id": c["id"], "author": c["author"], "text": c["text"], "created": c["created"],
+                    "mine": mine, "can_delete": mine or role == "admin"})
+    return {"comments": out, "can_write": accesskeys.rank(role) >= accesskeys.rank("peer")}
+
+
+@app.get("/api/listings/{listing_id}/comments")
+def get_comments(listing_id: int, request: Request, _=Depends(verify_api_key)):
+    _listing_or_404(listing_id)
+    return _comments_view(listing_id, request)
+
+
+@app.post("/api/listings/{listing_id}/comments")
+async def add_comment(listing_id: int, request: Request, _=Depends(require("peer"))):
+    from listingtracker import discussion
+    _listing_or_404(listing_id)
+    body = await _json_body(request)
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise HTTPException(status_code=400, detail="Write something first")
+    _, who, name = _who(request)
+    discussion.add_comment(listing_id, who, name, text)
+    return _comments_view(listing_id, request)
+
+
+@app.delete("/api/comments/{comment_id}")
+def delete_comment(comment_id: int, request: Request, _=Depends(require("peer"))):
+    """A person deletes their own comment; an Admin deletes anyone's."""
+    from listingtracker import discussion
+    comment = discussion.get_comment(comment_id)
+    if not comment:
+        raise HTTPException(status_code=404, detail="Comment not found")
+    role, who, _ = _who(request)
+    if comment["author_id"] != who and role != "admin":
+        raise HTTPException(status_code=403, detail="Only its writer or an Admin can delete it")
+    discussion.delete_comment(comment_id)
+    return _comments_view(comment["listing_id"], request)
+
+
+def _offers_view(listing_id: int, request: Request) -> dict:
+    from listingtracker import discussion
+    role, who, _ = _who(request)
+    official, others = discussion.offers(listing_id)
+    for r in others:
+        r["mine"] = r.pop("author_id") == who
+    if official:
+        official.pop("author_id")
+    return {"official": official, "suggestions": others,
+            "can_set_official": role == "admin",
+            "can_suggest": role == "peer"}
+
+
+@app.get("/api/listings/{listing_id}/offers")
+def get_offers(listing_id: int, request: Request, _=Depends(verify_api_key)):
+    _listing_or_404(listing_id)
+    return _offers_view(listing_id, request)
+
+
+async def _set_offer(listing_id: int, request: Request, author_id: str) -> dict:
+    from listingtracker import discussion
+    _listing_or_404(listing_id)
+    body = await _json_body(request)
+    note = body.get("note") or ""
+    if not isinstance(note, str):
+        raise HTTPException(status_code=400, detail="The note should be text")
+    try:
+        discussion.set_offer(listing_id, author_id, _who(request)[2], body.get("price"), note)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return _offers_view(listing_id, request)
+
+
+@app.put("/api/listings/{listing_id}/offers/official")
+async def set_official_offer(listing_id: int, request: Request, _=Depends(require("admin"))):
+    """The suggested offer for the listing: set or changed by any Admin."""
+    from listingtracker.discussion import OFFICIAL
+    return await _set_offer(listing_id, request, OFFICIAL)
+
+
+@app.delete("/api/listings/{listing_id}/offers/official")
+def remove_official_offer(listing_id: int, request: Request, _=Depends(require("admin"))):
+    from listingtracker import discussion
+    _listing_or_404(listing_id)
+    discussion.remove_offer(listing_id, discussion.OFFICIAL)
+    return _offers_view(listing_id, request)
+
+
+@app.put("/api/listings/{listing_id}/offers/mine")
+async def set_my_offer(listing_id: int, request: Request, _=Depends(require("peer"))):
+    """A Peer's own suggestion, shown against the Admin's."""
+    return await _set_offer(listing_id, request, _who(request)[1])
+
+
+@app.delete("/api/listings/{listing_id}/offers/mine")
+def remove_my_offer(listing_id: int, request: Request, _=Depends(require("peer"))):
+    from listingtracker import discussion
+    _listing_or_404(listing_id)
+    discussion.remove_offer(listing_id, _who(request)[1])
+    return _offers_view(listing_id, request)
+
+
+# The buyer profile's finances and needs, as the phone shows and edits them: (field, type, min, max)
+PROFILE_FIELDS = (
+    ("annual_income", float, 0, 10_000_000),
+    ("down_payment_available", float, 0, 10_000_000),
+    ("monthly_debt_obligations", float, 0, 100_000),
+    ("contract_rate", float, 0.001, 0.2),
+    ("amortization_years", int, 5, 30),
+    ("first_time_buyer", bool, None, None),
+    ("price_ceiling", float, 0, 10_000_000),
+    ("monthly_allin_ceiling", float, 0, 50_000),
+    ("monthly_allin_target", float, 0, 50_000),
+    ("min_beds", int, 0, 10),
+    ("min_baths", int, 0, 10),
+    ("min_sqft", int, 0, 50_000),
+    ("parking_required", bool, None, None),
+    ("outdoor_space_required", bool, None, None),
+    ("laundry_insuite", bool, None, None),
+)
+
+
+def _profile_view(profile, role: str) -> dict:
+    if not profile:
+        return {"profile": None, "editable": role == "admin"}
+    return {"profile": profile.name, "editable": role == "admin",
+            "fields": {name: getattr(profile, name) for name, *_ in PROFILE_FIELDS}}
+
+
+@app.get("/api/profile")
+def get_buyer_profile(role: str = Depends(require("peer"))):
+    """The active buyer profile's finances and needs. Peers may look; only an Admin may change
+    them, and a Viewer never sees them."""
+    return _profile_view(_buyer()[1], role)
+
+
+@app.post("/api/profile")
+async def update_buyer_profile(request: Request, role: str = Depends(require("admin"))):
+    """Change the active profile's finances and needs. The desktop window applies the change as
+    it does its own profile editor's, so both agree on every listing's figures."""
+    from listingtracker.config import load_config, save_config
+    from listingtracker.operations import operations
+    from listingtracker.profiles import save_profile
+
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Expected JSON") from None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Expected an object")
+    profile = _buyer()[1]
+    if not profile:
+        raise HTTPException(status_code=409, detail="Choose a buyer profile on the computer first")
+    for name, kind, low, high in PROFILE_FIELDS:
+        if name not in body:
+            continue
+        value = body[name]
+        if kind is bool:
+            if not isinstance(value, bool):
+                raise HTTPException(status_code=400, detail=f"{name} should be true or false")
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise HTTPException(status_code=400, detail=f"{name} should be a number")
+            value = kind(value)
+            if not low <= value <= high:
+                raise HTTPException(status_code=400, detail=f"{name} should be from {low} to {high}")
+        setattr(profile, name, value)
+    save_profile(profile)
+    if operations.available:
+        operations.request_profile_reload()
+    else:
+        config = load_config()
+        config.update(profile.to_finance_dict())
+        save_config(config)
+    logger.info("Phone changed buyer profile %s", profile.name)
+    return _profile_view(profile, role)
 
 
 # ---------------------------------------------------------------------------
@@ -618,9 +863,12 @@ def android_apk(_=Depends(verify_api_key)):
 
 
 @app.get("/api/key-check")
-def key_check(_=Depends(verify_api_key)):
-    """Confirms the key, and tells a paired device where the server can currently be reached."""
-    return {"ok": True, "urls": _remote.urls() if _remote else []}
+def key_check(role: str = Depends(verify_api_key)):
+    """Confirms the key, tells a paired device where the server can currently be reached, and
+    what its key may do (the page hides what it can't) and what to call these listings."""
+    from listingtracker import accesskeys
+    return {"ok": True, "urls": _remote.urls() if _remote else [], "role": role,
+            "name": accesskeys.label()}
 
 
 @app.get("/api/pair-info")
@@ -629,8 +877,10 @@ def pair_info(request: Request):
     requests made from this computer."""
     if not request.client or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(status_code=403, detail="Pairing data is only available on this computer")
+    from listingtracker import accesskeys
     from listingtracker.remote import lan_ip
-    info = {"url": f"http://{lan_ip()}:{_http_port}", "key": api_key()}
+    info = {"url": f"http://{lan_ip()}:{_http_port}", "key": api_key(), "role": "admin",
+            "name": accesskeys.label()}
     if _remote:
         info.update(
             urls=_remote.urls(),

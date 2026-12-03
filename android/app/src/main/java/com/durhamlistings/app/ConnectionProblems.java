@@ -160,6 +160,11 @@ final class ConnectionProblems {
         return f.format(new Date());
     }
 
+    /** Drop what's waiting: it was for a computer the phone no longer uses. */
+    static synchronized void clear(Context context) {
+        save(context, new JSONArray());
+    }
+
     private static SharedPreferences prefs(Context context) {
         return context.getApplicationContext().getSharedPreferences(ServerLink.PREFS, Context.MODE_PRIVATE);
     }

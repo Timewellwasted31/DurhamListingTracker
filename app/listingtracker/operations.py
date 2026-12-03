@@ -14,6 +14,7 @@ from typing import Callable, Optional
 JOBS = {"recheck": "Checking all listings", "search": "Searching for new listings",
         "sales": "Reading building sales"}
 PROFILE_PREFIX = "profile:"  # a handler message that switches the buyer profile instead
+PROFILE_RELOAD = "profile-reload"  # the active profile was changed from the phone: apply it
 
 
 class Operations:
@@ -78,6 +79,10 @@ class Operations:
     def request_profile(self, name: str) -> None:
         """Switch the window to buyer profile `name` ("" for none), as its profile menu does."""
         self._send(PROFILE_PREFIX + name)
+
+    def request_profile_reload(self) -> None:
+        """Apply the active profile again after the phone changed it."""
+        self._send(PROFILE_RELOAD)
 
     def _send(self, message: str) -> None:
         handler = self._handler

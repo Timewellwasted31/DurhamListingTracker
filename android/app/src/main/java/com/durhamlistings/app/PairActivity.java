@@ -54,6 +54,7 @@ public class PairActivity extends AppCompatActivity {
     private MaterialButton btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode, btnNewAddress, btnScanPicture,
             btnAddressPicture;
     private TextInputLayout layoutApiKey;
+    private MaterialButton btnSwitchComputer;
     // Paired from a picture of the QR code: remind the user to delete it, since it holds the key
     private boolean fromPicture;
     private Mode mode = Mode.QR;
@@ -65,6 +66,9 @@ public class PairActivity extends AppCompatActivity {
     private String savedFp = "";
     // Opened from the link in the computer's new-address email
     private boolean fromLink;
+    // Adding another computer from the listings page: scan its QR code, keep the others
+    static final String EXTRA_ADD_COMPUTER = "add_computer";
+    private boolean adding;
 
     private final ActivityResultLauncher<ScanOptions> qrLauncher =
             registerForActivityResult(new ScanContract(), this::onQrResult);
@@ -90,6 +94,13 @@ public class PairActivity extends AppCompatActivity {
         savedFp = prefs.getString(ServerLink.KEY_FP, "");
 
         boolean paired = !savedUrls.isEmpty() && !savedKey.isEmpty();
+        adding = getIntent().getBooleanExtra(EXTRA_ADD_COMPUTER, false);
+        if (adding) {
+            showPairScreen();
+            showMode(Mode.QR);
+            btnToggleMode.setVisibility(View.GONE);  // a new computer needs its QR code
+            return;
+        }
         String emailed = reconnectAddress(getIntent().getData());
         if (emailed != null) {
             fromLink = true;
@@ -204,6 +215,8 @@ public class PairActivity extends AppCompatActivity {
         btnForget.setOnClickListener(v -> confirmForget());
         btnToggleMode.setOnClickListener(v -> showMode(mode != Mode.MANUAL ? Mode.MANUAL
                 : isPaired() ? Mode.UNREACHABLE : Mode.QR));
+        btnSwitchComputer = findViewById(R.id.btnSwitchComputer);
+        btnSwitchComputer.setOnClickListener(v -> chooseComputer());
         btnNewAddress.setOnClickListener(v -> {
             showMode(Mode.MANUAL);
             fillFromClipboard();
@@ -221,6 +234,9 @@ public class PairActivity extends AppCompatActivity {
         groupQr.setVisibility(next == Mode.QR ? View.VISIBLE : View.GONE);
         groupManual.setVisibility(next == Mode.MANUAL ? View.VISIBLE : View.GONE);
         groupUnreachable.setVisibility(next == Mode.UNREACHABLE ? View.VISIBLE : View.GONE);
+        if (next == Mode.UNREACHABLE) {
+            btnSwitchComputer.setVisibility(Computers.all(this).length() > 1 ? View.VISIBLE : View.GONE);
+        }
         btnToggleMode.setVisibility(next == Mode.UNREACHABLE ? View.GONE : View.VISIBLE);
         btnToggleMode.setText(next != Mode.MANUAL ? R.string.enter_manually
                 : isPaired() ? R.string.back : R.string.back_to_qr);
@@ -402,17 +418,23 @@ public class PairActivity extends AppCompatActivity {
                     List<String> known = new ArrayList<>(reached.urls.isEmpty() ? urls : reached.urls);
                     if (!known.contains(reached.url)) known.add(reached.url);
 
-                    getSharedPreferences(ServerLink.PREFS, MODE_PRIVATE)
+                    // Keep the computer used until now in the saved list before this one
+                    // takes its place (a computer paired again just replaces its old entry)
+                    Computers.all(this);
+                    SharedPreferences.Editor edit = getSharedPreferences(ServerLink.PREFS, MODE_PRIVATE)
                             .edit()
                             .putString(ServerLink.KEY_SERVER, reached.url)
                             .putString(ServerLink.KEY_URLS, new JSONArray(known).toString())
                             .putString(ServerLink.KEY_API, apiKey)
-                            .putString(ServerLink.KEY_FP, fp)
-                            .apply();
+                            .putString(ServerLink.KEY_FP, fp);
+                    if (!reached.name.isEmpty()) edit.putString(Computers.KEY_NAME, reached.name);
+                    if (!reached.role.isEmpty()) edit.putString(Computers.KEY_ROLE, reached.role);
+                    edit.apply();
+                    Computers.all(this);
 
                     Intent intent = new Intent(this, WebViewActivity.class);
                     // From the email's link: replace the app's screens left from before
-                    if (fromLink) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                    if (fromLink || adding) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                     intent.putExtra("server_url", reached.url);
                     intent.putExtra("api_key", apiKey);
                     intent.putExtra("cert_fp", fp);
@@ -449,11 +471,41 @@ public class PairActivity extends AppCompatActivity {
 
     private void confirmForget() {
         ServerLink.confirmForget(this, () -> {
+            if (Computers.hasActive(this)) {  // another saved computer: go to it
+                startActivity(new Intent(this, PairActivity.class));
+                finish();
+                return;
+            }
             savedUrls = Collections.emptyList();
             savedKey = "";
             savedFp = "";
             showMode(Mode.QR);
         });
+    }
+
+    /** The other computers this phone is paired with, to switch to one. */
+    private void chooseComputer() {
+        try {
+            JSONArray list = new JSONArray(Computers.forPage(this));
+            List<String> ids = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject c = list.getJSONObject(i);
+                if (c.optBoolean("active")) continue;
+                ids.add(c.getString("id"));
+                names.add(c.optString("name"));
+            }
+            new androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(R.string.switch_computer)
+                    .setItems(names.toArray(new String[0]), (d, which) -> {
+                        if (Computers.activate(this, ids.get(which))) {
+                            startActivity(new Intent(this, PairActivity.class));
+                            finish();
+                        }
+                    })
+                    .show();
+        } catch (Exception ignored) {
+        }
     }
 
     private void showError(String msg) {

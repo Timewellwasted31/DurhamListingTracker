@@ -154,6 +154,28 @@ CREATE TABLE IF NOT EXISTS app_state (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- What the people the listings are shared with say about a listing (see discussion.py)
+CREATE TABLE IF NOT EXISTS listing_comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    author_id TEXT NOT NULL,
+    author TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_comments_listing ON listing_comments(listing_id);
+
+-- Suggested offers: the one an Admin sets (author_id 'official') and each Peer's own
+CREATE TABLE IF NOT EXISTS offer_suggestions (
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    author_id TEXT NOT NULL,
+    author TEXT NOT NULL,
+    price REAL NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    updated TEXT NOT NULL,
+    PRIMARY KEY (listing_id, author_id)
+);
 """
 
 # Every table whose rows belong to one listing, as (table, column), children before `listings`
@@ -164,6 +186,8 @@ _LISTING_CHILDREN = (
     ("past_sales", "listing_id"),
     ("comparables", "listing_id"),
     ("comparables", "favorite_id"),
+    ("listing_comments", "listing_id"),
+    ("offer_suggestions", "listing_id"),
 )
 
 SEED_URLS = [
@@ -712,9 +736,13 @@ def cleanup_bad_listings(after_fetch: bool = False) -> int:
                 "WHERE mls_number IN (SELECT mls_number FROM listings WHERE mls_number IS NOT NULL "
                 "AND mls_number != '' GROUP BY mls_number HAVING count(*) > 1)"):
             groups.setdefault(r["mls_number"], []).append(dict(r))
+        # nor is one someone has commented on or suggested an offer for
+        discussed = {r[0] for r in conn.execute(
+            "SELECT listing_id FROM listing_comments UNION SELECT listing_id FROM offer_suggestions")}
         for rows in groups.values():
             best = min(rows, key=lambda r: (site_rank(r["site"]), r["id"]))
-            ids_to_delete.update(r["id"] for r in rows if r is not best and replaceable(r))
+            ids_to_delete.update(r["id"] for r in rows
+                                 if r is not best and replaceable(r) and r["id"] not in discussed)
         ids = list(ids_to_delete)
         _delete_listings(conn, ids)
         # Normalize URLs on remaining listings

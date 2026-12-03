@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import json
-import threading
 import urllib.request
 from io import BytesIO
 
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap, QImage
 from PySide6.QtWidgets import (
     QApplication, QDialog, QGridLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget,
 )
 
 from listingtracker.remote import HTTP_PORT, api_key, lan_ip
+from listingtracker.ui.address_mail import AddressMailDialog
 
 
 DIALOG_WIDTH = 420
@@ -135,7 +135,16 @@ class PairDialog(QDialog):
         self.details.setVisible(False)
         layout.addWidget(self.details)
 
-        mail_btn = QPushButton("Email me when the address changes…")
+        share_btn = QPushButton("Share with a friend or family member…")
+        share_btn.setCursor(Qt.PointingHandCursor)
+        share_btn.setStyleSheet(
+            "QPushButton { background: none; color: #6c9eff; border: none; font-size: 13px; }"
+            "QPushButton:hover { text-decoration: underline; }"
+        )
+        share_btn.clicked.connect(self._share)
+        layout.addWidget(share_btn, alignment=Qt.AlignCenter)
+
+        mail_btn = QPushButton("Recovery email: reconnect away from home…")
         mail_btn.setCursor(Qt.PointingHandCursor)
         mail_btn.setStyleSheet(
             "QPushButton { background: none; color: #6c9eff; border: none; font-size: 13px; }"
@@ -153,6 +162,10 @@ class PairDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         layout.addWidget(close_btn, alignment=Qt.AlignCenter)
         self._fit_height()
+
+    def _share(self):
+        from listingtracker.ui.share_dialog import ShareDialog
+        ShareDialog(self, self.pair_data).exec()
 
     def _toggle_details(self):
         show = not self.details.isVisible()
@@ -223,155 +236,3 @@ class _BigQr(QDialog):
 
     def mousePressEvent(self, event):
         self.accept()
-
-
-_FIELD = (
-    "QLineEdit { background: #242444; color: #e8e8f0; border: 1px solid #2d2d5e; "
-    "border-radius: 6px; padding: 6px 8px; font-size: 13px; }"
-)
-_BUTTON = (
-    "QPushButton { background: #333; color: #fff; border: none; border-radius: 6px; "
-    "padding: 8px 16px; font-size: 13px; } QPushButton:hover { background: #444; }"
-    "QPushButton:disabled { color: #777; }"
-)
-
-
-class _Done(QObject):
-    finished = Signal(str)  # empty when it worked, else what went wrong
-
-
-class AddressMailDialog(QDialog):
-    """Turn on the email that tells the phone the computer's new address (addressmail)."""
-
-    def __init__(self, parent, pair_data: dict):
-        super().__init__(parent)
-        from listingtracker import addressmail
-        self.setWindowTitle("Address Change Emails")
-        self.setFixedWidth(DIALOG_WIDTH + 40)
-        self.setStyleSheet("QDialog { background: #1a1a2e; } QLabel { color: #e0e0e0; }")
-        urls = pair_data.get("urls") or []
-        self.url = urls[0] if urls else ""
-
-        layout = QVBoxLayout(self)
-        layout.setSpacing(10)
-        layout.setContentsMargins(24, 24, 24, 24)
-
-        intro = QLabel(
-            "Your internet provider changes your home's address now and then. Away from home, the "
-            "phone app can't find the new one by itself, so this computer can email it to you: "
-            "copy it from the email, then tap Enter new address in the app.\n\n"
-            "The email is sent through your own email account. It needs an app password: a "
-            "separate password for this app that your account makes for you in its security "
-            "settings (Gmail: Google Account › Security › 2-Step Verification › App passwords). "
-            "The password stays on this computer, encrypted, and only goes to your email "
-            "provider's mail server.\n\n"
-            "Gmail, Yahoo, iCloud, AOL and others are set up for you; for another provider, type "
-            "its outgoing (SMTP) server below. Outlook and Hotmail may not allow apps to send "
-            "this way: if so, send from another account and put your Hotmail address in Send to."
-        )
-        intro.setWordWrap(True)
-        intro.setStyleSheet("font-size: 12px; color: #bbb;")
-        layout.addWidget(intro)
-
-        self.email = QLineEdit(addressmail.email_address())
-        self.email.setPlaceholderText("Your email address")
-        self.email.setStyleSheet(_FIELD)
-        layout.addWidget(self.email)
-        self.password = QLineEdit()
-        self.password.setEchoMode(QLineEdit.Password)
-        self.password.setPlaceholderText(
-            "App password (saved, encrypted)" if addressmail.configured() else "App password")
-        self.password.setStyleSheet(_FIELD)
-        layout.addWidget(self.password)
-        self.to = QLineEdit(addressmail.recipient() if addressmail.recipient() != addressmail.email_address() else "")
-        self.to.setPlaceholderText("Send to (leave empty to send to yourself)")
-        self.to.setStyleSheet(_FIELD)
-        layout.addWidget(self.to)
-        self.server = QLineEdit(addressmail.server_setting())
-        self.server.setPlaceholderText("Mail server (leave empty for Gmail, Yahoo, iCloud…)")
-        self.server.setStyleSheet(_FIELD)
-        layout.addWidget(self.server)
-
-        self.status = QLabel("On: emails go to " + addressmail.recipient()
-                             if addressmail.configured() else "Off")
-        self.status.setWordWrap(True)
-        self.status.setStyleSheet("font-size: 12px; color: #8fd18f;" if addressmail.configured()
-                                  else "font-size: 12px; color: #888;")
-        layout.addWidget(self.status)
-
-        row = QGridLayout()
-        self.save_btn = QPushButton("Save and send a test email")
-        self.off_btn = QPushButton("Turn off")
-        close_btn = QPushButton("Close")
-        for i, b in enumerate((self.save_btn, self.off_btn, close_btn)):
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(_BUTTON)
-            row.addWidget(b, 0, i)
-        layout.addLayout(row)
-        self.off_btn.setEnabled(addressmail.configured())
-        self.save_btn.clicked.connect(self._save)
-        self.off_btn.clicked.connect(self._turn_off)
-        close_btn.clicked.connect(self.accept)
-
-        self._done = _Done()
-        self._done.finished.connect(self._sent)
-        self._fit_height()
-
-    def _fit_height(self):
-        self.setFixedHeight(self.layout().totalHeightForWidth(DIALOG_WIDTH + 40))
-
-    def _say(self, text: str, color: str):
-        self.status.setText(text)
-        self.status.setStyleSheet(f"font-size: 12px; color: {color};")
-        self._fit_height()
-
-    def _save(self):
-        from listingtracker import addressmail
-        email = self.email.text().strip()
-        password = self.password.text().strip()
-        to = self.to.text().strip()
-        if "@" not in email:
-            return self._say("Enter your email address.", "#f0a35e")
-        if to and "@" not in to:
-            return self._say("Send to should be an email address, or empty.", "#f0a35e")
-        if not password and not (addressmail.configured() and email == addressmail.email_address()):
-            return self._say("Enter the app password.", "#f0a35e")
-        try:
-            addressmail.save(email, password or None, to=to, server=self.server.text())
-        except addressmail.MailError as e:  # a mistyped mail server: nothing was saved
-            return self._say(str(e), "#f0a35e")
-        self.password.clear()
-        self.password.setPlaceholderText("App password (saved, encrypted)")
-        self.save_btn.setEnabled(False)
-        self._say("Sending a test email…", "#bbb")
-
-        def work():
-            try:
-                addressmail.send_test(self.url)
-                self._done.finished.emit("")
-            except addressmail.MailError as e:  # worded for the user, never holds the password
-                self._done.finished.emit(str(e))
-            except Exception as e:
-                self._done.finished.emit(f"The email couldn't be sent ({type(e).__name__}).")
-        threading.Thread(target=work, name="address-mail-test", daemon=True).start()
-
-    def _sent(self, error: str):
-        from listingtracker import addressmail
-        self.save_btn.setEnabled(True)
-        self.off_btn.setEnabled(addressmail.configured())
-        if error:
-            self._say(error, "#f07a7a")
-        else:
-            self._say(f"On. A test email went to {addressmail.recipient()}: copy the address "
-                      "in it to reconnect the phone app when it can't find this computer.", "#8fd18f")
-
-    def _turn_off(self):
-        from listingtracker import addressmail
-        addressmail.turn_off()
-        self.email.clear()
-        self.password.clear()
-        self.to.clear()
-        self.server.clear()
-        self.password.setPlaceholderText("App password")
-        self.off_btn.setEnabled(False)
-        self._say("Off. The email account and its app password are forgotten.", "#888")

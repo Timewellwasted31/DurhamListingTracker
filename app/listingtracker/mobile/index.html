@@ -92,6 +92,27 @@ body {
   overflow: hidden;
 }
 .conn-menu.open { display: block; }
+/* What a shared phone's key can't do (see /api/key-check): hidden rather than failing */
+body[data-role="viewer"] .card-fav, body[data-role="viewer"] #detailFavBtn,
+body[data-role="viewer"] .comp-scan-btn, body[data-role="viewer"] .job-btn,
+body[data-role="viewer"] .admin-only, body[data-role="peer"] .admin-only,
+body[data-role="viewer"] .no-viewer,
+body:not([data-role="peer"]) .peer-only { display: none !important; }
+.profile-body { padding: 12px 16px calc(var(--safe-bottom) + 24px); }
+.profile-group { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 4px 14px; margin-bottom: 14px; }
+.profile-group h3 { font-size: 13px; color: var(--text2); font-weight: 600; margin: 10px 0 2px; }
+.profile-row { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.profile-group h3 + .profile-row { border-top: none; }
+.profile-row .val { color: var(--text); font-weight: 600; text-align: right; }
+.profile-row input[type=number] { width: 130px; background: var(--surface2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 15px; text-align: right; }
+.profile-row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
+.profile-note { color: var(--text2); font-size: 13px; margin: 0 2px 14px; line-height: 1.4; }
+.profile-save { width: 100%; padding: 14px; border: none; border-radius: var(--radius); font-size: 16px;
+  font-weight: 600; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
+.profile-save:disabled { opacity: .6; }
 .conn-menu .conn-info {
   padding: 10px 14px;
   font-size: 12px;
@@ -617,6 +638,27 @@ body {
   background: #2d4a1e; color: #a5d6a7; border: 1px solid #4caf50;
 }
 .fig-table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+/* Suggested offers (Budget tab) and comments: from everyone the listings are shared with */
+.sugg { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+.sugg.official { border-color: #4caf50; }
+.sugg .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sugg .price { font-size: 17px; font-weight: 700; }
+.sugg .who { font-size: 12px; color: var(--text2); }
+.sugg .vs { font-size: 12px; font-weight: 700; }
+.sugg .note, .cmt .text { font-size: 13px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
+.mini-btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.mini-btn { padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700; background: var(--surface2);
+  color: var(--text); border: 1px solid var(--border); }
+.mini-btn.go { background: #2d4a1e; color: #a5d6a7; border-color: #4caf50; }
+.mini-btn.bad { color: var(--red); }
+.sugg-form input, .cmt-form textarea { width: 100%; background: var(--surface2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 15px; margin-top: 6px; font-family: inherit; }
+.cmt-form textarea { min-height: 70px; resize: vertical; }
+.comments { margin-top: 18px; }
+.cmt { border-top: 1px solid var(--border); padding: 10px 0; }
+.cmt .head { display: flex; justify-content: space-between; font-size: 12px; color: var(--text2); }
+.cmt .head b { color: var(--text); }
+.cmt .del { background: none; border: none; color: var(--text2); font-size: 12px; }
 .fig-table td { padding: 5px 0; border-bottom: 1px solid var(--border); }
 .fig-table td:last-child { text-align: right; font-weight: 700; }
 .fig-table td.key { color: var(--text2); font-size: 13px; }
@@ -671,11 +713,19 @@ body {
       </div>
       <div class="conn-menu" id="connMenu">
         <div class="conn-info" id="connInfo"></div>
-        <button onclick="startJob('recheck')">Recheck all listings</button>
-        <button onclick="startJob('search')">Search for new listings</button>
-        <button onclick="startJob('sales')">Read building sales</button>
-        <div class="menu-label">Buyer profile</div>
-        <div id="profileList"><button disabled>Loading...</button></div>
+        <button class="job-btn" onclick="startJob('recheck')">Recheck all listings</button>
+        <button class="job-btn" onclick="startJob('search')">Search for new listings</button>
+        <button class="job-btn" onclick="startJob('sales')">Read building sales</button>
+        <div class="no-viewer">
+          <div class="menu-label">Buyer profile</div>
+          <button onclick="openProfile()">Finances &amp; needs</button>
+          <div class="admin-only" id="profileList"><button disabled>Loading...</button></div>
+        </div>
+        <div id="computersBox" hidden>
+          <div class="menu-label">Computers</div>
+          <div id="computerList"></div>
+          <button onclick="event.stopPropagation(); AndroidApp.addComputer()">+ Add a computer (scan its QR code)</button>
+        </div>
         <div class="menu-label">Connection</div>
         <button onclick="reconnect()">Reconnect</button>
         <button id="updateBtn" onclick="AndroidApp.checkForUpdate()" hidden>Check for app update</button>
@@ -692,6 +742,15 @@ body {
   <div class="listings" id="listingsContainer">
     <div class="loading"><div class="spinner"></div> Loading listings...</div>
   </div>
+</div>
+
+<!-- Buyer profile: finances and needs (Peers see them, Admins change them) -->
+<div class="detail-overlay" id="profileOverlay">
+  <div class="detail-header">
+    <button class="back-btn" onclick="history.back()">&#8592;</button>
+    <div class="detail-title" id="profileTitle">Buyer profile</div>
+  </div>
+  <div class="profile-body" id="profileBody"></div>
 </div>
 
 <!-- Detail Overlay -->
@@ -879,7 +938,23 @@ async function connect() {
   $('mainApp').style.display = 'block';
   setListings(data.listings, data.buyer, data.changes_at);
   pollJobs();
+  loadAccess();
 }
+
+// ------ What this phone may do ------
+// A phone paired with a shared QR code has its own key, with Viewer, Peer or Admin access.
+// Until the computer says (or if it's too old to), everything shows; the computer still checks.
+let accessRole = '', accessName = '';
+const ROLE_LABELS = { viewer: 'Viewer', peer: 'Peer', admin: 'Admin' };
+async function loadAccess() {
+  try {
+    const info = await apiFetch('/api/key-check');
+    accessRole = info.role || '';
+    accessName = info.name || '';
+    if (accessRole) document.body.dataset.role = accessRole;
+  } catch(e) {}
+}
+const canAdmin = () => !accessRole || accessRole === 'admin';
 
 function showLogin(message) {
   $('serverUrl').value = serverUrl;
@@ -911,10 +986,32 @@ function toggleConnMenu(e) {
   e.stopPropagation();
   let host = serverUrl;
   try { host = new URL(serverUrl).host; } catch(err) {}
-  $('connInfo').textContent = 'Connected to ' + host;
+  $('connInfo').textContent = 'Connected to ' + (accessName || host)
+    + (accessRole && accessRole !== 'admin' ? ' \u00b7 ' + ROLE_LABELS[accessRole] + ' access' : '');
   // Only app versions that can update themselves have this
   $('updateBtn').hidden = !(window.AndroidApp && AndroidApp.checkForUpdate);
-  if ($('connMenu').classList.toggle('open')) loadProfiles();
+  renderComputers();
+  if ($('connMenu').classList.toggle('open') && canAdmin()) loadProfiles();
+}
+
+// ------ Computers this phone is paired with ------
+// The Android app keeps them, keys and all; the page only gets names, never keys.
+function renderComputers() {
+  const box = $('computersBox');
+  if (!(window.AndroidApp && typeof AndroidApp.computers === 'function')) { box.hidden = true; return; }
+  let list = [];
+  try { list = JSON.parse(AndroidApp.computers() || '[]'); } catch(e) {}
+  box.hidden = false;
+  $('computerList').innerHTML = list.map(c =>
+    `<button data-id="${escHtml(c.id)}" onclick="event.stopPropagation(); switchComputer(this)">`
+    + `${c.active ? '&#10003; ' : '&emsp;'}${escHtml(c.name || 'Computer')}`
+    + `${c.role && c.role !== 'admin' ? ' <span style="color:var(--text2)">(' + escHtml(ROLE_LABELS[c.role] || c.role) + ')</span>' : ''}`
+    + `</button>`).join('');
+}
+
+function switchComputer(el) {
+  $('connMenu').classList.remove('open');
+  AndroidApp.switchComputer(el.dataset.id);
 }
 
 // ------ Buyer profiles ------
@@ -1222,8 +1319,112 @@ function hideDetail() {
 }
 
 window.addEventListener('popstate', () => {
+  if ($('profileOverlay').classList.contains('open')) { $('profileOverlay').classList.remove('open'); return; }
   if ($('detailOverlay').classList.contains('open')) hideDetail();
 });
+
+// ------ Buyer profile: finances and needs ------
+// [field, label, kind]: money, pct (stored as a fraction), int, bool
+const PROFILE_GROUPS = [
+  ['Finances', [
+    ['annual_income', 'Household income (per year)', 'money'],
+    ['down_payment_available', 'Down payment saved', 'money'],
+    ['monthly_debt_obligations', 'Monthly debt payments', 'money'],
+    ['contract_rate', 'Mortgage interest rate', 'pct'],
+    ['amortization_years', 'Amortization (years)', 'int'],
+    ['first_time_buyer', 'First-time buyer', 'bool'],
+  ]],
+  ['Budget', [
+    ['price_ceiling', 'Most you\'d pay for a home', 'money'],
+    ['monthly_allin_ceiling', 'Most per month, all-in', 'money'],
+    ['monthly_allin_target', 'Monthly goal (0 = none)', 'money'],
+  ]],
+  ['Must-haves', [
+    ['min_beds', 'Bedrooms (at least)', 'int'],
+    ['min_baths', 'Bathrooms (at least)', 'int'],
+    ['min_sqft', 'Size in sqft (at least)', 'int'],
+    ['parking_required', 'Parking', 'bool'],
+    ['outdoor_space_required', 'Outdoor space', 'bool'],
+    ['laundry_insuite', 'In-suite laundry', 'bool'],
+  ]],
+];
+let profileData = null;
+
+async function openProfile() {
+  $('connMenu').classList.remove('open');
+  const overlay = $('profileOverlay');
+  if (!overlay.classList.contains('open')) history.pushState({ profile: true }, '');
+  overlay.classList.add('open');
+  $('profileBody').innerHTML = '<div class="loading"><div class="spinner"></div> Loading...</div>';
+  try {
+    profileData = await apiFetch('/api/profile');
+    renderProfile();
+  } catch(e) {
+    $('profileBody').innerHTML = errorState(e.status === 403 ? 'This phone can\'t see the buyer profile'
+                                            : 'Couldn\'t load the buyer profile', 'openProfile()');
+  }
+}
+
+function showProfileValue(kind, v) {
+  if (kind === 'bool') return v ? 'Yes' : 'No';
+  if (kind === 'money') return '$' + Math.round(v || 0).toLocaleString();
+  if (kind === 'pct') return ((v || 0) * 100).toFixed(2) + '%';
+  return String(v == null ? '' : v);
+}
+
+function profileInput(name, kind, v) {
+  if (kind === 'bool') return `<input type="checkbox" data-field="${name}" data-kind="bool" ${v ? 'checked' : ''}>`;
+  const shown = kind === 'pct' ? +((v || 0) * 100).toFixed(3) : Math.round(v || 0);
+  const step = kind === 'pct' ? '0.01' : kind === 'money' ? '100' : '1';
+  return `<input type="number" inputmode="decimal" min="0" step="${step}" data-field="${name}" data-kind="${kind}" value="${shown}">`;
+}
+
+function renderProfile() {
+  const p = profileData || {};
+  $('profileTitle').textContent = p.profile ? 'Buyer profile: ' + p.profile : 'Buyer profile';
+  if (!p.profile) {
+    $('profileBody').innerHTML = '<p class="profile-note">No buyer profile is chosen on the computer.</p>';
+    return;
+  }
+  const edit = !!p.editable;
+  let html = edit ? '' : '<p class="profile-note">Only someone with Admin access can change these.</p>';
+  for (const [title, fields] of PROFILE_GROUPS) {
+    html += `<div class="profile-group"><h3>${title}</h3>`;
+    for (const [name, label, kind] of fields) {
+      const v = p.fields[name];
+      html += `<div class="profile-row"><span>${label}</span>${edit ? profileInput(name, kind, v)
+              : `<span class="val">${escHtml(showProfileValue(kind, v))}</span>`}</div>`;
+    }
+    html += '</div>';
+  }
+  if (edit) html += '<button class="profile-save" id="profileSave" onclick="saveProfile()">Save</button>';
+  $('profileBody').innerHTML = html;
+}
+
+async function saveProfile() {
+  const body = {};
+  for (const el of $('profileBody').querySelectorAll('[data-field]')) {
+    const kind = el.dataset.kind;
+    if (kind === 'bool') { body[el.dataset.field] = el.checked; continue; }
+    const n = parseFloat(el.value);
+    if (isNaN(n) || n < 0) { el.focus(); alert('Enter a number for each field.'); return; }
+    body[el.dataset.field] = kind === 'pct' ? n / 100 : kind === 'int' ? Math.round(n) : n;
+  }
+  const btn = $('profileSave');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    profileData = await apiFetch('/api/profile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    renderProfile();
+    $('profileSave').textContent = 'Saved';
+    loadListings(true);  // monthly costs and qualifying follow the finances
+  } catch(e) {
+    btn.disabled = false;
+    btn.textContent = 'Save';
+    alert(e.status === 400 ? 'One of the numbers is out of range.' : 'Couldn\'t save: ' + (e.message || e));
+  }
+}
 
 function renderDetail() {
   const d = detailData;
@@ -1317,6 +1518,8 @@ function renderDetail() {
       <div class="tab-bar" id="tabBar"></div>
       <div class="tab-body" id="tabBody"></div>
 
+      <div class="comments" id="commentSection"></div>
+
       ${peerHtml}
       ${forecastHtml}
       ${historyHtml}
@@ -1325,6 +1528,7 @@ function renderDetail() {
     </div>`;
 
   renderTabs();
+  loadComments(d.id);
 }
 
 // ------ Listing tabs: the desktop's tabs, worked out by the computer (detailtabs.py) ------
@@ -1341,7 +1545,7 @@ function detailTabs(d) {
     ['offer', 'Offer', !!t.offer],
     ['comparables', 'Comparables', !!(d.favorited && price)],
     ['building', 'Building Sales', !!d.building_sales],
-    ['commute', 'Commute', true],
+    ['commute', 'Commute', accessRole !== 'viewer'],  // where the owner lives and works
   ].filter(([, , shown]) => shown);
 }
 
@@ -1358,7 +1562,8 @@ function renderTabs() {
     case 'utilities': body.innerHTML = pairGrid(t.utilities) + (t.fee_includes
       ? `<div class="afford-note">Fee includes: ${escHtml(t.fee_includes)}</div>` : ''); break;
     case 'budget': body.innerHTML = pairGrid(t.budget) + renderBudgetTarget(t.budget_target)
-      + renderAffordability(d.affordability); break;
+      + renderAffordability(d.affordability) + '<div id="offerSuggestions"></div>';
+      loadOfferSuggestions(d.id); break;
     case 'value': body.innerHTML = renderValue(t.value); break;
     case 'offer': body.innerHTML = renderOffer(t.offer); break;
     case 'comparables': body.innerHTML = '<div id="compSection"></div>'; loadComparables(d.id); break;
@@ -1442,7 +1647,11 @@ function renderOffer(o) {
       <span class="amount" id="downAmount">${formatPrice(f.down)}</span>
       <input type="number" id="downPct" min="5" max="99" value="${pctOf(f.down, f.offer)}" onchange="downPctSet()">
     </div>
-    <div id="offerFigures">${offerFiguresHtml(f)}</div>`;
+    <div id="offerFigures">${offerFiguresHtml(f)}</div>
+    <div class="mini-btns no-viewer">
+      <button class="mini-btn go admin-only" onclick="useTriedOffer('official')">Make this the suggested offer</button>
+      <button class="mini-btn go peer-only" onclick="useTriedOffer('mine')">Suggest this offer</button>
+    </div>`;
 }
 
 // Every figure, $0 included (formatPrice shows a missing price as N/A)
@@ -1473,7 +1682,9 @@ function offerFiguresHtml(f) {
     </table>`;
 }
 
+let triedOffer = null;  // {id, price}: the offer last set in the Offer tab, to suggest from the Budget tab
 function offerShow(offer) {
+  triedOffer = { id: currentDetailId, price: offer };
   const price = detailData.tabs.offer.price;
   $('offerRange').value = offer;
   $('offerAmount').innerHTML = formatPrice(offer);
@@ -1516,6 +1727,167 @@ function offerFetchSoon() {
         '<div class="afford-note">Couldn\'t work out the figures. Move a slider to try again.</div>';
     }
   }, 250);
+}
+
+// ------ Suggested offers (Budget tab) ------
+// An Admin sets the suggested offer; each Peer may suggest their own, shown against it; everyone
+// sees them. Only prices and notes: nothing of anyone's finances.
+let offerSugg = null, offerEditing = '';
+
+async function loadOfferSuggestions(id) {
+  try {
+    const o = await apiFetch(`/api/listings/${id}/offers`);
+    if (id !== currentDetailId) return;
+    offerSugg = o;
+    renderOfferSuggestions();
+  } catch(e) {
+    if ($('offerSuggestions')) $('offerSuggestions').innerHTML = '<div class="afford-note">Couldn\'t load the suggested offers.</div>';
+  }
+}
+
+function offerCard(o, official) {
+  const ask = detailData.snapshot && detailData.snapshot.list_price;
+  const ofAsk = ask ? ` <span class="who">(${Math.round(o.price / ask * 100)}% of asking)</span>` : '';
+  let vs = '';
+  if (o.vs_official) {
+    const d = o.vs_official.diff;
+    vs = d === 0 ? '<span class="vs" style="color:var(--text2)">Same as suggested</span>'
+      : `<span class="vs" style="color:${d > 0 ? 'var(--orange)' : 'var(--green)'}">${d > 0 ? '+' : '&minus;'}${money(Math.abs(d))} (${d > 0 ? '+' : '&minus;'}${Math.abs(o.vs_official.pct)}%) vs suggested</span>`;
+  }
+  return `<div class="sugg${official ? ' official' : ''}">
+    <div class="top"><span class="price">${money(o.price)}${ofAsk}</span>${vs}</div>
+    <div class="who">${official ? 'Suggested offer' : 'Suggestion'} by ${escHtml(o.author)}${o.mine ? ' (you)' : ''} &middot; ${escHtml((o.updated || '').slice(0, 10))}</div>
+    ${o.note ? `<div class="note">${escHtml(o.note)}</div>` : ''}
+  </div>`;
+}
+
+function offerForm(kind, current) {
+  const ask = detailData.snapshot && detailData.snapshot.list_price;
+  const start = current ? current.price
+    : triedOffer && triedOffer.id === currentDetailId ? triedOffer.price
+    : offerSugg.official ? offerSugg.official.price : ask || '';
+  return `<div class="sugg sugg-form">
+    <div class="who">${kind === 'official' ? 'Suggested offer for this listing' : 'Your suggested offer'}</div>
+    <input type="number" id="suggPrice" inputmode="numeric" min="1000" step="1000" value="${Math.round(start) || ''}">
+    <input type="text" id="suggNote" maxlength="300" placeholder="Note (optional)" value="${escHtml(current && current.note || '')}">
+    <div class="mini-btns">
+      <button class="mini-btn go" onclick="saveOfferSuggestion('${kind}')">Save</button>
+      <button class="mini-btn" onclick="offerEditing=''; renderOfferSuggestions()">Cancel</button>
+    </div>
+  </div>`;
+}
+
+function renderOfferSuggestions() {
+  const el = $('offerSuggestions');
+  const o = offerSugg;
+  if (!el || !o) return;
+  const mine = o.suggestions.find(x => x.mine);
+  let html = '<div class="tab-head">Suggested Offers</div>';
+  if (offerEditing === 'official') html += offerForm('official', o.official);
+  else if (o.official) html += offerCard(o.official, true);
+  else html += '<div class="afford-note">No suggested offer yet.</div>';
+  if (o.can_set_official && offerEditing !== 'official') {
+    html += `<div class="mini-btns"><button class="mini-btn go" onclick="offerEditing='official'; renderOfferSuggestions()">${o.official ? 'Change' : 'Set'} suggested offer</button>`
+      + (o.official ? '<button class="mini-btn bad" onclick="removeOfferSuggestion(\'official\')">Remove</button>' : '') + '</div>';
+  }
+  for (const s of o.suggestions) {
+    if (s.mine && offerEditing === 'mine') continue;
+    html += offerCard(s, false);
+  }
+  if (offerEditing === 'mine') html += offerForm('mine', mine);
+  else if (o.can_suggest) {
+    html += `<div class="mini-btns"><button class="mini-btn go" onclick="offerEditing='mine'; renderOfferSuggestions()">${mine ? 'Change my suggestion' : 'Suggest an offer'}</button>`
+      + (mine ? '<button class="mini-btn bad" onclick="removeOfferSuggestion(\'mine\')">Remove mine</button>' : '') + '</div>';
+  }
+  el.innerHTML = html;
+}
+
+async function saveOfferSuggestion(kind, price, note) {
+  if (price == null) {
+    price = Math.round(parseFloat($('suggPrice').value));
+    note = $('suggNote').value;
+  }
+  if (!(price >= 1000)) { alert('Enter the offer in dollars.'); return; }
+  try {
+    offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers/${kind}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price, note: note || '' }) });
+    offerEditing = '';
+    renderOfferSuggestions();
+  } catch(e) {
+    alert(e.status === 403 ? 'This phone can\'t do that.' : 'Couldn\'t save the offer.');
+  }
+}
+
+async function removeOfferSuggestion(kind) {
+  if (!confirm(kind === 'official' ? 'Remove the suggested offer?' : 'Remove your suggested offer?')) return;
+  try {
+    offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers/${kind}`, { method: 'DELETE' });
+    renderOfferSuggestions();
+  } catch(e) {
+    alert('Couldn\'t remove it.');
+  }
+}
+
+// From the Offer tab: the offer set there becomes a suggestion, then the Budget tab shows it
+async function useTriedOffer(kind) {
+  const offer = +$('offerRange').value;
+  if (!offerSugg) {
+    try { offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers`); } catch(e) {}
+  }
+  const current = offerSugg && (kind === 'official' ? offerSugg.official : offerSugg.suggestions.find(x => x.mine));
+  await saveOfferSuggestion(kind, offer, current ? current.note : '');
+  showTab('budget');
+}
+
+// ------ Comments: Peers and Admins write, everyone reads ------
+async function loadComments(id) {
+  const el = $('commentSection');
+  if (!el) return;
+  try {
+    const c = await apiFetch(`/api/listings/${id}/comments`);
+    if (id === currentDetailId) renderComments(c);
+  } catch(e) {
+    el.innerHTML = '<div class="tab-head">Comments</div><div class="afford-note">Couldn\'t load the comments.</div>';
+  }
+}
+
+function renderComments(c) {
+  const el = $('commentSection');
+  if (!el) return;
+  let html = `<div class="tab-head">Comments${c.comments.length ? ' (' + c.comments.length + ')' : ''}</div>`;
+  if (!c.comments.length) html += '<div class="afford-note">No comments yet.</div>';
+  for (const m of c.comments) {
+    html += `<div class="cmt"><div class="head"><span><b>${escHtml(m.author)}</b>${m.mine ? ' (you)' : ''} &middot; ${escHtml(m.created.slice(0, 16).replace('T', ' '))}</span>`
+      + (m.can_delete ? `<button class="del" onclick="deleteComment(${m.id})">Delete</button>` : '')
+      + `</div><div class="text">${escHtml(m.text)}</div></div>`;
+  }
+  if (c.can_write) {
+    html += `<div class="cmt-form"><textarea id="commentText" maxlength="2000" placeholder="Write a comment..."></textarea>
+      <div class="mini-btns"><button class="mini-btn go" id="commentPost" onclick="postComment()">Post</button></div></div>`;
+  }
+  el.innerHTML = html;
+}
+
+async function postComment() {
+  const text = $('commentText').value.trim();
+  if (!text) return;
+  $('commentPost').disabled = true;
+  try {
+    renderComments(await apiFetch(`/api/listings/${currentDetailId}/comments`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }));
+  } catch(e) {
+    $('commentPost').disabled = false;
+    alert(e.status === 403 ? 'This phone can only read comments.' : 'Couldn\'t post the comment.');
+  }
+}
+
+async function deleteComment(id) {
+  if (!confirm('Delete this comment?')) return;
+  try {
+    renderComments(await apiFetch(`/api/comments/${id}`, { method: 'DELETE' }));
+  } catch(e) {
+    alert('Couldn\'t delete the comment.');
+  }
 }
 
 // ------ Commute: drives to work and from where the buyer lives now, with a map ------
@@ -1922,7 +2294,7 @@ function renderJob(s) {
             <div class="job-title">${JOB_RUNNING[s.running] || 'Working'}${s.total ? ` &middot; ${s.current}/${s.total}` : ''}</div>
             <div class="job-detail">${escHtml(s.text || 'Starting...')}</div>
           </div>
-          <button onclick="startJob('cancel')">Stop</button>
+          <button class="job-btn" onclick="startJob('cancel')">Stop</button>
         </div>
         <div class="job-progress${s.total ? '' : ' indeterminate'}"><div style="width:${pct}%"></div></div>
       </div>`;
@@ -2008,6 +2380,8 @@ function openSite(ev, url) {
   if (!(window.AndroidApp && typeof AndroidApp.openSite === 'function')) return true;
   ev.preventDefault();
   if (openingSite) return false;
+  // Only an Admin key gets the computer's site sign-ins; others open the site as a visitor
+  if (!canAdmin()) { AndroidApp.openSite(url, ''); return false; }
   openingSite = true;
   apiFetch('/api/site-sign-in?url=' + encodeURIComponent(url))
     .then(signIn => JSON.stringify(signIn || {}), () => '')

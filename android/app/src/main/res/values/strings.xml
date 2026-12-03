@@ -23,6 +23,7 @@
     <string name="unreachable_title">Can\'t reach your server</string>
     <string name="server_unreachable">Make sure your computer is on and Durham Listing Tracker is running, then try again. If your computer emailed you a new address, copy it from the email and tap Enter new address, or save the QR code picture in the email and tap Use the QR code picture.</string>
     <string name="enter_new_address">Enter new address</string>
+    <string name="switch_computer">Switch to another computer</string>
     <string name="address_picture">Use the QR code picture from the email</string>
     <string name="address_qr_needs_pairing">That QR code only holds your computer\'s new address. Pair this phone first with the QR code in the desktop app\'s Pair Mobile window.</string>
     <string name="api_key_keep_hint">API key (leave empty to keep this pairing)</string>

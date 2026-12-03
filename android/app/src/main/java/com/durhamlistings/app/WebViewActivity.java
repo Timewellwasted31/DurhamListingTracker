@@ -178,6 +178,37 @@ public class WebViewActivity extends AppCompatActivity {
             });
         }
 
+        /** The paired computers' names and levels of access, for the page's menu. No keys. */
+        @JavascriptInterface
+        public String computers() {
+            // Off the main thread: the page address kept for the bridge, not the WebView's own
+            if (!pageUrl.startsWith(serverUrl + "/")) return "[]";
+            return Computers.forPage(WebViewActivity.this);
+        }
+
+        @JavascriptInterface
+        public void switchComputer(String id) {
+            runOnUiThread(() -> {
+                if (!fromServerPage() || id == null || id.equals(Computers.activeId(WebViewActivity.this))) return;
+                if (Computers.activate(WebViewActivity.this, id)) {
+                    // PairActivity reaches it at whichever of its addresses answers
+                    startActivity(new Intent(WebViewActivity.this, PairActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+                    finish();
+                }
+            });
+        }
+
+        /** Pair with another computer, such as one whose listings were shared with you. */
+        @JavascriptInterface
+        public void addComputer() {
+            runOnUiThread(() -> {
+                if (!fromServerPage()) return;
+                startActivity(new Intent(WebViewActivity.this, PairActivity.class)
+                        .putExtra(PairActivity.EXTRA_ADD_COMPUTER, true));
+            });
+        }
+
         @JavascriptInterface
         public void checkForUpdate() {
             runOnUiThread(() -> {

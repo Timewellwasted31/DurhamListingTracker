@@ -44,7 +44,7 @@ from listingtracker.profiles import (
 from listingtracker.search import classify_listing, build_search_urls, ALL_SEARCH_SITES
 from listingtracker.valuescore import compute_value_metrics
 from listingtracker import areanews
-from listingtracker.operations import PROFILE_PREFIX, operations
+from listingtracker.operations import PROFILE_PREFIX, PROFILE_RELOAD, operations
 from listingtracker.crossref import (
     build_cross_ref_results, CrossRefResult,
     merge_from_cross_ref, build_enrichment_search_urls,
@@ -1493,6 +1493,11 @@ class MainWindow(QMainWindow):
     def _on_phone_job(self, job: str):
         """Recheck All or Auto-Search for the phone: the same jobs as the buttons, minus the
         dialogs, since nobody may be at the computer. Refusals are reported back to the phone."""
+        if job == PROFILE_RELOAD:
+            # The phone changed the active profile: load and apply it as the editor's Save does
+            if self._active_profile:
+                self._on_profile_changed(self._active_profile.name)
+            return
         if job.startswith(PROFILE_PREFIX):
             # Through the profile menu, so the window applies it exactly as a click would
             idx = self.profile_combo.findText(job[len(PROFILE_PREFIX):] or "(No Profile)")

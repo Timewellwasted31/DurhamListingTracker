@@ -18,7 +18,7 @@ from listingtracker.profiles import BuyerProfile, PROPERTY_TYPE_CHOICES, profile
 from listingtracker.ui.location_editor import LocationEditor
 from listingtracker.ui.profile_dialog import DIALOG_STYLE
 
-STEPS = ["Welcome", "Finances", "Location", "Your home", "Review"]
+STEPS = ["Welcome", "Finances", "Location", "Your home", "Phone app", "Review"]
 
 # Typical Durham condo costs, used only to turn income into a rough price estimate
 TYPICAL_MONTHLY_FEE = 400
@@ -106,6 +106,11 @@ class SetupWizard(QDialog):
             ("The home you need",
              "Listings that miss these are left out of your search or flagged.",
              self._build_home_page()),
+            ("Use it on your phone, away from home",
+             "Optional. Pair the phone app later with Pair Mobile. If you will use it away from "
+             "home, set up a recovery email now: it tells you your computer's new address when "
+             "your internet provider changes it, so the app can reconnect.",
+             self._build_phone_page()),
             ("Ready to search",
              "Check everything looks right. You can change any of it later with the Edit button.",
              self._build_review_page()),
@@ -331,6 +336,30 @@ class SetupWizard(QDialog):
         columns.addLayout(right, 1)
         return page
 
+    def _build_phone_page(self) -> QWidget:
+        from listingtracker.ui.address_mail import AddressMailForm, INTRO
+        page = QWidget()
+        columns = QHBoxLayout(page)
+        columns.setContentsMargins(0, 8, 0, 0)
+        columns.setSpacing(16)
+
+        about = QLabel(INTRO + "\n\nNo phone, or only on your home Wi-Fi? Leave this empty "
+                       "and click Next.")
+        about.setObjectName("hint")
+        about.setStyleSheet("font-size: 12px;")
+        about.setWordWrap(True)
+        about.setAlignment(Qt.AlignmentFlag.AlignTop)
+        columns.addWidget(about, 1)
+
+        group = QGroupBox("Recovery email")
+        inner = QVBoxLayout()
+        self.mail_form = AddressMailForm(intro=False, with_off=False)
+        inner.addWidget(self.mail_form)
+        inner.addStretch()
+        group.setLayout(inner)
+        columns.addWidget(group, 1)
+        return page
+
     def _build_review_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -460,6 +489,10 @@ class SetupWizard(QDialog):
         elif index == 3:
             if not any(cb.isChecked() for cb in self.type_checks.values()):
                 return "Pick at least one kind of home."
+        elif index == 4:
+            if self.mail_form.pending():
+                return ("Click Save and send a test email to check the recovery email works, or "
+                        "clear the email fields to skip it.")
         return ""
 
     def _finish(self, run_search: bool):
@@ -501,6 +534,13 @@ class SetupWizard(QDialog):
         self.location.apply_to(profile)
         return profile
 
+    @staticmethod
+    def _recovery_email_summary() -> str:
+        from listingtracker import addressmail
+        if addressmail.configured():
+            return "On: new addresses go to " + addressmail.recipient()
+        return "Not set (add it any time from Pair Mobile)"
+
     def _fill_review(self):
         p = self.get_profile()
         type_labels = dict(PROPERTY_TYPE_CHOICES)
@@ -527,6 +567,7 @@ class SetupWizard(QDialog):
             ("Cities", ", ".join(c.title() for c in p.cities) or "None yet"),
             ("Looking for", ", ".join(type_labels.get(t, t) for t in p.property_types) or "Nothing selected"),
             ("Must-haves", ", ".join(needs)),
+            ("Recovery email", self._recovery_email_summary()),
         ]
         html = "<table cellspacing='0' cellpadding='4'>" + "".join(
             f"<tr><td style='color:#888; padding-right:18px;'>{escape(key)}</td>"

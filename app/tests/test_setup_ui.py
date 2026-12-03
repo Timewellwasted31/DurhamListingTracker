@@ -11,12 +11,18 @@ from PySide6.QtWidgets import QApplication, QDialog
 from listingtracker import geo
 from listingtracker.profiles import BuyerProfile
 from listingtracker.ui.profile_dialog import ProfileDialog
-from listingtracker.ui.setup_wizard import SetupWizard
+from listingtracker.ui.setup_wizard import STEPS, SetupWizard
 
 
 @pytest.fixture(scope="module")
 def app():
     return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def no_saved_email(tmp_path, monkeypatch):
+    from listingtracker import addressmail
+    monkeypatch.setattr(addressmail, "PATH", tmp_path / "address_mail.json")
 
 
 def test_wizard_requires_each_page_before_finishing(app, tmp_path):
@@ -86,3 +92,26 @@ def test_profile_dialog_keeps_fields_it_does_not_edit(app):
     with patch("listingtracker.geo.driving_route", return_value=geo.RouteInfo(60, 50)):
         saved = ProfileDialog(original).get_profile()
     assert saved == original
+
+
+def test_wizard_offers_a_recovery_email_that_can_be_skipped(app, tmp_path, monkeypatch):
+    from listingtracker import addressmail
+    sent = []
+    monkeypatch.setattr(addressmail, "_send", lambda state, msg: sent.append(msg))
+    with patch("listingtracker.profiles.PROFILES_DIR", tmp_path):
+        wizard = SetupWizard()
+        phone = STEPS.index("Phone app")
+        wizard.mail_form._url = lambda: "https://203.0.113.9:8443"
+        assert wizard._validate(phone) == ""  # empty: skipped
+        assert "Not set" in wizard._recovery_email_summary()
+
+        wizard.mail_form.email.setText("me@gmail.com")
+        wizard.mail_form.password.setText("abcd efgh ijkl mnop")
+        assert "test email" in wizard._validate(phone)  # typed but never checked
+
+        wizard.mail_form.server.setText("")
+        wizard.mail_form._save()
+        wizard.mail_form._sent("")  # the test email's thread reports back
+        assert wizard._validate(phone) == ""
+        assert addressmail.configured()
+        assert "me@gmail.com" in wizard._recovery_email_summary()

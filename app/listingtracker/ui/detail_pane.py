@@ -821,6 +821,11 @@ class DetailPane(QWidget):
         if building:
             self.tabs.addTab(self._build_building_sales_tab(building), "Building Sales")
 
+        from listingtracker import discussion
+        from listingtracker.ui.discussion_panel import CommentsTab
+        count = len(discussion.comments(listing.id))
+        self.tabs.addTab(CommentsTab(listing.id), f"Comments ({count})" if count else "Comments")
+
         if self._profile:
             self._commute_tab = CommuteTab(listing, self._profile)
             self._commute_tab.summary_ready.connect(self._show_commute_summary)
@@ -1013,6 +1018,10 @@ class DetailPane(QWidget):
                     budget_grid.addWidget(pt_lbl, brow, 1)
 
             layout.addLayout(budget_grid)
+
+        # What you and the people you share with suggest offering
+        from listingtracker.ui.discussion_panel import OfferSuggestions
+        layout.addWidget(OfferSuggestions(snap.listing_id, snap.list_price or 0))
 
         layout.addStretch()
         return w

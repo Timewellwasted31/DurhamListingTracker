@@ -53,10 +53,15 @@ final class ServerLink {
     static final class Reached {
         final String url;
         final List<String> urls;
+        // What the computer calls its listings, and what this phone's key may do there
+        final String name;
+        final String role;
 
-        Reached(String url, List<String> urls) {
+        Reached(String url, List<String> urls, String name, String role) {
             this.url = url;
             this.urls = urls;
+            this.name = name;
+            this.role = role;
         }
     }
 
@@ -130,9 +135,10 @@ final class ServerLink {
             if (conn.getResponseCode() != 200) throw new Exception("HTTP " + conn.getResponseCode());
 
             List<String> current = new ArrayList<>();
-            JSONArray arr = readJson(conn).optJSONArray("urls");
+            JSONObject info = readJson(conn);
+            JSONArray arr = info.optJSONArray("urls");
             for (int i = 0; arr != null && i < arr.length(); i++) current.add(arr.getString(i));
-            return new Reached(url, current);
+            return new Reached(url, current, info.optString("name", ""), info.optString("role", ""));
         } finally {
             conn.disconnect();
         }
@@ -233,7 +239,8 @@ final class ServerLink {
                 .setMessage(R.string.disconnect_message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.disconnect, (d, w) -> {
-                    forget(activity);
+                    // Another saved computer, if there is one, takes its place
+                    Computers.forgetActive(activity);
                     onForgotten.run();
                 })
                 .show();
