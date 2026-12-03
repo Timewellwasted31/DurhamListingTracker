@@ -7,6 +7,13 @@ from listingtracker import addressmail
 URL = "https://203.0.113.9:8443"
 
 
+@pytest.fixture(autouse=True)
+def no_shares(tmp_path, monkeypatch):
+    """The new-address email also goes to people the listings are shared with: none here."""
+    from listingtracker import accesskeys
+    monkeypatch.setattr(accesskeys, "PATH", tmp_path / "access_keys.json")
+
+
 @pytest.fixture
 def mail(tmp_path, monkeypatch):
     monkeypatch.setattr(addressmail, "PATH", tmp_path / "address_mail.json")

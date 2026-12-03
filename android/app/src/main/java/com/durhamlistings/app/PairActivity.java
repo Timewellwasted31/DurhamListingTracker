@@ -339,6 +339,24 @@ public class PairActivity extends AppCompatActivity {
             List<String> urls = new ArrayList<>();
             JSONArray arr = json.optJSONArray("urls");
             for (int i = 0; arr != null && i < arr.length(); i++) urls.add(arr.getString(i));
+            String invite = json.optString("invite", "");
+            if (key.isEmpty() && !invite.isEmpty()) {
+                // An emailed invite: no key in it, only a code that works for the person who can
+                // read the email it was sent to. Only secure addresses: the answer is a key.
+                List<String> secure = new ArrayList<>();
+                for (String u : urls) if (u.startsWith("https://")) secure.add(u);
+                if (secure.isEmpty() || fp.isEmpty()) {
+                    showError(getString(R.string.invite_needs_secure));
+                    return;
+                }
+                fromPicture = false;  // the invite is used up once accepted: nothing to delete
+                inviteUrls = secure;
+                inviteFp = fp;
+                inviteToken = invite;
+                inviteName = json.optString("name", "");
+                askInviteEmail("", null);
+                return;
+            }
             String plain = json.optString("url", "");
             if (urls.isEmpty() && !plain.isEmpty()) urls.add(plain);
 
@@ -351,6 +369,124 @@ public class PairActivity extends AppCompatActivity {
         } catch (Exception e) {
             showError(getString(R.string.invalid_qr));
         }
+    }
+
+    // --- An emailed invite: the address it was sent to, then the code emailed there -----------
+
+    private List<String> inviteUrls = Collections.emptyList();
+    private String inviteFp = "", inviteToken = "", inviteName = "", inviteEmail = "";
+
+    private android.widget.EditText inviteField(String hint, int inputType, String text) {
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setHint(hint);
+        field.setInputType(inputType);
+        field.setSingleLine(true);
+        field.setText(text);
+        return field;
+    }
+
+    private View padded(View child) {
+        android.widget.FrameLayout box = new android.widget.FrameLayout(this);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        box.setPadding(pad, 0, pad, 0);
+        box.addView(child);
+        return box;
+    }
+
+    /** Asks for the address the invite was emailed to; `error` is the last try's problem. */
+    private void askInviteEmail(String prefill, String error) {
+        android.widget.EditText field = inviteField(getString(R.string.invite_email_hint),
+                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                prefill);
+        String message = getString(R.string.invite_email_message,
+                inviteName.isEmpty() ? getString(R.string.app_name) : inviteName);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.invite_title)
+                .setMessage(error == null ? message : error + "\n\n" + message)
+                .setView(padded(field))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.invite_send_code, (d, w) -> {
+                    String email = field.getText().toString().trim();
+                    if (email.isEmpty()) {
+                        askInviteEmail("", null);
+                        return;
+                    }
+                    sendInviteCode(email, false);
+                })
+                .show();
+    }
+
+    /** Has the computer email a code to `email`, if it's the invited address. */
+    private void sendInviteCode(String email, boolean again) {
+        setBusy(btnScanQr, true);
+        executor.execute(() -> {
+            String problem = null;
+            try {
+                JSONObject body = new JSONObject().put("invite", inviteToken).put("email", email);
+                ServerLink.postFirst(inviteUrls, inviteFp, "/api/invite/start", body);
+            } catch (ServerLink.Refused e) {
+                problem = e.getMessage();
+            } catch (Exception e) {
+                problem = getString(R.string.invite_unreachable);
+            }
+            final String error = problem;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                setBusy(btnScanQr, false);
+                if (error == null) {
+                    inviteEmail = email;
+                    askInviteCode(null);
+                } else if (again) {
+                    askInviteCode(error);
+                } else {
+                    askInviteEmail(email, error);
+                }
+            });
+        });
+    }
+
+    /** Asks for the code emailed to the invited address. */
+    private void askInviteCode(String error) {
+        android.widget.EditText field = inviteField(getString(R.string.invite_code_hint),
+                android.text.InputType.TYPE_CLASS_NUMBER, "");
+        String message = getString(R.string.invite_code_message, inviteEmail);
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.invite_code_title)
+                .setMessage(error == null ? message : error + "\n\n" + message)
+                .setView(padded(field))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setNeutralButton(R.string.invite_new_code, (d, w) -> sendInviteCode(inviteEmail, true))
+                .setPositiveButton(R.string.invite_confirm, (d, w) ->
+                        finishInvite(field.getText().toString().trim()))
+                .show();
+    }
+
+    /** The code from the email: the computer answers with this phone's own key. */
+    private void finishInvite(String code) {
+        setBusy(btnScanQr, true);
+        executor.execute(() -> {
+            String key = null, problem = null;
+            try {
+                JSONObject body = new JSONObject().put("invite", inviteToken).put("code", code);
+                key = ServerLink.postFirst(inviteUrls, inviteFp, "/api/invite/finish", body)
+                        .optString("key", "");
+            } catch (ServerLink.Refused e) {
+                problem = e.getMessage();
+            } catch (Exception e) {
+                problem = getString(R.string.invite_unreachable);
+            }
+            final String newKey = key, error = problem;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                setBusy(btnScanQr, false);
+                if (error != null || newKey == null || newKey.isEmpty()) {
+                    askInviteCode(error != null ? error : getString(R.string.invite_unreachable));
+                    return;
+                }
+                inviteToken = "";
+                verifyAndLaunch(inviteUrls, newKey, inviteFp, btnScanQr);
+            });
+        });
     }
 
     private void manualConnect() {

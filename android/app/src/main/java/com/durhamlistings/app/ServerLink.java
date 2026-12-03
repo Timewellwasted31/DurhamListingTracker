@@ -153,6 +153,58 @@ final class ServerLink {
         return conn;
     }
 
+    /** The computer turned a request down; the message is its own, worded for the user. */
+    static final class Refused extends Exception {
+        Refused(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * A POST without a key (an emailed invite, before the phone has one), to the first of the
+     * secure addresses that answers. Throws Refused with the computer's reason when it says no,
+     * or an IOException when none of the addresses could be reached.
+     */
+    static JSONObject postFirst(List<String> urls, String fingerprint, String path, JSONObject body)
+            throws Exception {
+        Exception last = new java.io.IOException("no address");
+        for (String url : urls) {
+            HttpURLConnection conn;
+            try {
+                conn = open(url + path, fingerprint);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(30000);  // the computer may be sending an email meanwhile
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                try (java.io.OutputStream out = conn.getOutputStream()) {
+                    out.write(body.toString().getBytes("UTF-8"));
+                }
+            } catch (java.io.IOException e) {
+                last = e;  // not this address: try the next
+                continue;
+            }
+            try {
+                int code = conn.getResponseCode();
+                if (code == 200) return readJson(conn);
+                String detail = "";
+                try (InputStream err = conn.getErrorStream()) {
+                    if (err != null) {
+                        ByteArrayOutputStream text = new ByteArrayOutputStream();
+                        byte[] buf = new byte[4096];
+                        for (int n; (n = err.read(buf)) > 0; ) text.write(buf, 0, n);
+                        detail = new JSONObject(text.toString("UTF-8")).optString("detail", "");
+                    }
+                } catch (Exception ignored) {
+                }
+                throw new Refused(detail.isEmpty() ? "The computer said no (HTTP " + code + ")." : detail);
+            } finally {
+                conn.disconnect();
+            }
+        }
+        throw last;
+    }
+
     static JSONObject readJson(HttpURLConnection conn) throws Exception {
         try (InputStream in = conn.getInputStream()) {
             ByteArrayOutputStream body = new ByteArrayOutputStream();

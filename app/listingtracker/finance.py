@@ -40,6 +40,19 @@ def monthly_payment(principal: float, annual_rate: float, amort_years: int) -> f
     return principal * monthly_rate / (1 - (1 + monthly_rate) ** -n)
 
 
+def balance_after(principal: float, annual_rate: float, amort_years: int, months: int) -> float:
+    """What is still owed after this many monthly payments."""
+    if principal <= 0:
+        return 0.0
+    months = max(0, min(months, amort_years * 12))
+    pmt = monthly_payment(principal, annual_rate, amort_years)
+    if annual_rate <= 0:
+        return max(0.0, principal - pmt * months)
+    r = semi_annual_to_monthly(annual_rate)
+    grown = (1 + r) ** months
+    return max(0.0, principal * grown - pmt * (grown - 1) / r)
+
+
 def semi_annual_to_monthly(annual_rate: float) -> float:
     """Convert annual rate with semi-annual compounding to effective monthly rate."""
     semi = annual_rate / 2

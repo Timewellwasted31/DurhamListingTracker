@@ -113,6 +113,25 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .profile-save { width: 100%; padding: 14px; border: none; border-radius: var(--radius); font-size: 16px;
   font-weight: 600; color: #fff; background: linear-gradient(135deg, var(--accent), var(--accent2)); }
 .profile-save:disabled { opacity: .6; }
+/* Mortgage rates: in the profile, and compared on each listing's Offer tab */
+.rate-edit { padding: 10px 0; border-top: 1px solid var(--border); display: grid; gap: 8px; }
+.profile-group h3 + .rate-edit { border-top: none; }
+.rate-edit .line { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.rate-edit select, .rate-edit input[type=number] { background: var(--surface2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 15px; }
+.rate-edit input[type=number] { width: 90px; text-align: right; }
+.rate-edit .grow { flex: 1; }
+.rate-edit label { display: flex; align-items: center; gap: 6px; color: var(--text2); }
+.rate-edit input[type=radio] { width: 20px; height: 20px; accent-color: var(--accent); }
+.rate-add { margin: 10px 0; }
+.rate-opt { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
+  background: var(--surface); font-size: 13px; }
+.rate-opt.picked { border-color: #81d4fa; background: #16324a; }
+.rate-opt .name { font-weight: 700; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+.rate-opt .nums { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.rate-opt .sub { color: var(--text2); margin-top: 4px; }
+.rate-tag { font-size: 11px; font-weight: 700; color: #a5d6a7; border: 1px solid #4caf50; border-radius: 6px;
+  padding: 1px 6px; }
 .conn-menu .conn-info {
   padding: 10px 14px;
   font-size: 12px;
@@ -718,7 +737,7 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
         <button class="job-btn" onclick="startJob('sales')">Read building sales</button>
         <div class="no-viewer">
           <div class="menu-label">Buyer profile</div>
-          <button onclick="openProfile()">Finances &amp; needs</button>
+          <button onclick="openProfile()">Finances, mortgage rates &amp; needs</button>
           <div class="admin-only" id="profileList"><button disabled>Loading...</button></div>
         </div>
         <div id="computersBox" hidden>
@@ -1330,8 +1349,6 @@ const PROFILE_GROUPS = [
     ['annual_income', 'Household income (per year)', 'money'],
     ['down_payment_available', 'Down payment saved', 'money'],
     ['monthly_debt_obligations', 'Monthly debt payments', 'money'],
-    ['contract_rate', 'Mortgage interest rate', 'pct'],
-    ['amortization_years', 'Amortization (years)', 'int'],
     ['first_time_buyer', 'First-time buyer', 'bool'],
   ]],
   ['Budget', [
@@ -1349,6 +1366,11 @@ const PROFILE_GROUPS = [
   ]],
 ];
 let profileData = null;
+let rateDrafts = [];  // the mortgage rates being edited
+
+const RATE_TERMS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const rateName = r => `${r.term}-yr ${r.kind}`;
+const pct2 = rate => (rate * 100).toFixed(2) + '%';
 
 async function openProfile() {
   $('connMenu').classList.remove('open');
@@ -1388,6 +1410,7 @@ function renderProfile() {
   }
   const edit = !!p.editable;
   let html = edit ? '' : '<p class="profile-note">Only someone with Admin access can change these.</p>';
+  rateDrafts = (p.rates || []).map(r => ({ ...r }));
   for (const [title, fields] of PROFILE_GROUPS) {
     html += `<div class="profile-group"><h3>${title}</h3>`;
     for (const [name, label, kind] of fields) {
@@ -1396,9 +1419,55 @@ function renderProfile() {
               : `<span class="val">${escHtml(showProfileValue(kind, v))}</span>`}</div>`;
     }
     html += '</div>';
+    if (title === 'Finances') html += '<div class="profile-group" id="rateGroup">' + ratesHtml(edit) + '</div>';
   }
   if (edit) html += '<button class="profile-save" id="profileSave" onclick="saveProfile()">Save</button>';
   $('profileBody').innerHTML = html;
+}
+
+// The mortgage rates: each listing's Offer tab compares them; the main one is what every
+// listing's monthly cost and qualifying use.
+function ratesHtml(edit) {
+  let html = '<h3>Mortgage rates</h3>';
+  if (!edit) {
+    for (const r of rateDrafts) html += `<div class="profile-row"><span>${escHtml(rateName(r))}, ${r.amortization} yr`
+      + `${r.main ? ' <span class="rate-tag">main</span>' : ''}</span><span class="val">${pct2(r.rate)}</span></div>`;
+    return html;
+  }
+  const opts = (values, current, label) => values.map(v =>
+    `<option value="${v}" ${v === current ? 'selected' : ''}>${label(v)}</option>`).join('');
+  rateDrafts.forEach((r, i) => {
+    const amorts = [25, 30].includes(r.amortization) ? [25, 30] : [r.amortization, 25, 30];
+    html += `<div class="rate-edit">
+      <div class="line">
+        <select class="grow" onchange="rateSet(${i}, 'kind', this.value)">${opts(['fixed', 'variable'], r.kind, v => v === 'fixed' ? 'Fixed' : 'Variable')}</select>
+        <select class="grow" onchange="rateSet(${i}, 'term', +this.value)">${opts(RATE_TERMS, r.term, v => v + '-year term')}</select>
+        ${rateDrafts.length > 1 ? `<button class="mini-btn bad" onclick="rateRemove(${i})" title="Remove">&#10005;</button>` : ''}
+      </div>
+      <div class="line">
+        <input type="number" inputmode="decimal" min="0.1" max="20" step="0.01" value="${+(r.rate * 100).toFixed(3)}" oninput="rateSet(${i}, 'rate', parseFloat(this.value) / 100)"><span>%</span>
+        <select class="grow" onchange="rateSet(${i}, 'amortization', +this.value)">${opts(amorts, r.amortization, v => v + '-year amortization')}</select>
+      </div>
+      <div class="line"><label><input type="radio" name="mainRate" ${r.main ? 'checked' : ''} onchange="rateMain(${i})"> Main rate</label></div>
+    </div>`;
+  });
+  if (rateDrafts.length < 10) html += '<button class="mini-btn go rate-add" onclick="rateAdd()">+ Add a rate</button>';
+  html += '<p class="profile-note">Every listing\'s Offer tab compares these rates. The main rate is the one each listing\'s monthly cost and the Qualifies filter use. Tap Save when you\'re done.</p>';
+  return html;
+}
+function rateRedraw() { $('rateGroup').innerHTML = ratesHtml(true); }
+function rateSet(i, key, value) { rateDrafts[i][key] = value; }
+function rateMain(i) { rateDrafts.forEach((r, j) => r.main = j === i); }
+function rateAdd() {
+  const last = rateDrafts[rateDrafts.length - 1] || { kind: 'fixed', term: 5, rate: 0.045, amortization: 25 };
+  rateDrafts.push({ ...last, kind: last.kind === 'fixed' ? 'variable' : 'fixed', main: false });
+  rateRedraw();
+}
+function rateRemove(i) {
+  const wasMain = rateDrafts[i].main;
+  rateDrafts.splice(i, 1);
+  if (wasMain) rateDrafts[0].main = true;
+  rateRedraw();
 }
 
 async function saveProfile() {
@@ -1410,6 +1479,10 @@ async function saveProfile() {
     if (isNaN(n) || n < 0) { el.focus(); alert('Enter a number for each field.'); return; }
     body[el.dataset.field] = kind === 'pct' ? n / 100 : kind === 'int' ? Math.round(n) : n;
   }
+  for (const r of rateDrafts) {
+    if (!(r.rate >= 0.001 && r.rate <= 0.2)) { alert('Enter each mortgage rate as a percentage, from 0.1 to 20.'); return; }
+  }
+  if (rateDrafts.length) body.rates = rateDrafts;
   const btn = $('profileSave');
   btn.disabled = true;
   btn.textContent = 'Saving...';
@@ -1418,6 +1491,7 @@ async function saveProfile() {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     renderProfile();
     $('profileSave').textContent = 'Saved';
+    offerRatePick = null;  // the list may have changed: back to the main rate
     loadListings(true);  // monthly costs and qualifying follow the finances
   } catch(e) {
     btn.disabled = false;
@@ -1624,11 +1698,17 @@ function renderValue(v) {
 // The Offer tab: an offer and a down payment to try, and what each comes to. The computer works
 // the figures out (/offer), so they match the desktop's to the dollar.
 let offerSeq = 0, offerTimer = null;
+// Which of the buyer's mortgage rates the figures use, by its place in the list: kept from one
+// listing to the next (null = the main rate)
+let offerRatePick = null;
+try { const v = localStorage.getItem('offerRatePick'); offerRatePick = v === null ? null : +v; } catch(e) {}
 
 function renderOffer(o) {
   if (!o) return '';
   const f = o.figures;
   const pctOf = (n, of) => of > 0 ? Math.round(n / of * 100) : 0;
+  // The rate picked on another listing: these figures come at the main rate, so ask again
+  if (offerRatePick != null && f.rates && offerRatePick !== f.picked && offerRatePick < f.rates.length) offerFetchSoon();
   return `
     ${o.dom ? `<div class="tab-head" style="margin-top:14px">Days on Market: ${o.dom}</div>` : ''}
     ${o.peers ? `<div class="tab-line ${o.peers[1]}">${escHtml(o.peers[0])}</div>` : ''}
@@ -1666,7 +1746,8 @@ function offerFiguresHtml(f) {
       ${row('Your Offer', `<span style="color:#81d4fa">${money(f.offer)}</span>`)}
       ${row('Savings', `<span style="color:${savingsColor}">${f.savings < 0 ? '&minus;' : ''}${money(Math.abs(f.savings))}</span>`)}
     </table>
-    <div class="afford-note">Rate: ${f.rate_pct.toFixed(2)}% &middot; Amortization: ${f.amortization} yr</div>
+    ${offerRatesHtml(f)}
+    <div class="afford-note">Rate: ${f.rates ? escHtml(rateName(f.rates[f.picked])) + ', ' : ''}${f.rate_pct.toFixed(2)}% &middot; Amortization: ${f.amortization} yr</div>
     <table class="fig-table">
       ${row('Mortgage', money(f.mortgage))}
       ${f.cmhc > 0 ? row('CMHC Insurance', money(f.cmhc)) : ''}
@@ -1680,6 +1761,31 @@ function offerFiguresHtml(f) {
       ${row('Total Interest', money(f.total_interest))}
       ${f.ftb_rebate != null ? row('First-Time Buyer Rebate', '&minus;' + money(f.ftb_rebate)) : ''}
     </table>`;
+}
+
+// Each saved mortgage rate's payments for this offer and down payment; tapping one shows the
+// figures below at that rate, on this listing and the next ones
+function offerRatesHtml(f) {
+  const edit = '<button class="mini-btn admin-only" onclick="openProfile()">Change mortgage rates</button>';
+  if (!f.rates || f.rates.length < 2) {
+    return `<div class="mini-btns admin-only" style="margin:8px 0">${edit.replace('Change', 'Compare more')}</div>`;
+  }
+  let html = '<div class="tab-head">Mortgage Rates</div>';
+  f.rates.forEach((r, i) => {
+    html += `<div class="rate-opt ${i === f.picked ? 'picked' : ''}" onclick="pickOfferRate(${i})">
+      <div class="name"><span>${escHtml(rateName(r))} ${r.rate_pct.toFixed(2)}% &middot; ${r.amortization} yr</span>${r.main ? '<span class="rate-tag">main</span>' : ''}</div>
+      <div class="nums"><span>${money(r.monthly_pi)}/mo mortgage</span><span>${money(r.monthly_total)}/mo all-in</span></div>
+      <div class="sub">Over the ${r.term}-year term: ${money(r.term_interest)} interest, ${money(r.owed_after_term)} still owed</div>
+    </div>`;
+  });
+  return html + `<div class="afford-note">${f.rates.some(r => r.kind === 'variable') ? 'A variable rate&rsquo;s payments are at today&rsquo;s rate; they change when the rate does. ' : ''}Tap a rate to see the figures below at it.</div>`
+    + `<div class="mini-btns admin-only" style="margin:8px 0">${edit}</div>`;
+}
+function pickOfferRate(i) {
+  offerRatePick = i;
+  try { localStorage.setItem('offerRatePick', String(i)); } catch(e) {}
+  document.querySelectorAll('.rate-opt').forEach((el, j) => el.classList.toggle('picked', j === i));
+  offerFetchSoon();
 }
 
 let triedOffer = null;  // {id, price}: the offer last set in the Offer tab, to suggest from the Budget tab
@@ -1715,7 +1821,8 @@ function offerFetchSoon() {
   offerTimer = setTimeout(async () => {
     const seq = ++offerSeq, id = currentDetailId;
     try {
-      const f = await apiFetch(`/api/listings/${id}/offer?offer=${+$('offerRange').value}&down=${+$('downRange').value}`);
+      const pick = offerRatePick != null ? `&rate=${offerRatePick}` : '';
+      const f = await apiFetch(`/api/listings/${id}/offer?offer=${+$('offerRange').value}&down=${+$('downRange').value}${pick}`);
       if (seq !== offerSeq || id !== currentDetailId || !$('offerFigures')) return;
       const dr = $('downRange');
       dr.min = f.down_min; dr.max = f.down_max; dr.value = f.down;

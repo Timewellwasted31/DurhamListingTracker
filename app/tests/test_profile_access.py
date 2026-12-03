@@ -60,7 +60,9 @@ def test_a_peer_sees_the_finances_figures(home):
     assert detail["affordability"]["monthly"] > 0
     assert api.get_buyer_profile(role="peer") == {
         "profile": "Ours", "editable": False,
-        "fields": {name: getattr(home[1], name) for name, *_ in api.PROFILE_FIELDS}}
+        "fields": {name: getattr(home[1], name) for name, *_ in api.PROFILE_FIELDS},
+        "rates": [{"kind": "fixed", "term": 5, "rate": home[1].contract_rate,
+                   "amortization": home[1].amortization_years, "main": True}]}
 
 
 def post(body):

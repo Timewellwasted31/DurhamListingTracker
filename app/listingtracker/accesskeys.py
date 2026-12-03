@@ -54,6 +54,7 @@ class Share:
     hash: str            # sha256 of the key; the key itself is never kept
     created: float = field(default_factory=time.time)
     last_used: float = 0.0
+    email: str = ""      # from an emailed invite: where the computer's new address goes too
 
 
 def rank(role: str) -> int:
@@ -128,13 +129,13 @@ def set_label(text: str) -> None:
         _save(data)
 
 
-def create(name: str, role: str) -> tuple[Share, str]:
+def create(name: str, role: str, email: str = "") -> tuple[Share, str]:
     """A new key for one person's phone. The key is returned once, for the QR code."""
     if role not in ROLES:
         raise ValueError(f"Unknown role {role!r}")
     key = secrets.token_urlsafe(32)
     share = Share(id=secrets.token_hex(6), name=name.strip()[:40] or "Shared phone", role=role,
-                  hash=_hash(key))
+                  hash=_hash(key), email=normal_email(email))
     with _lock:
         data = _load()
         data.setdefault("shares", []).append(asdict(share))
@@ -184,3 +185,175 @@ def _touch(share: Share) -> None:
             if s.get("id") == share.id:
                 s["last_used"] = now
         _save(data)
+
+
+# --- Emailed invites ----------------------------------------------------------------------------
+#
+# An invite is emailed to one address. Its QR code holds no key, only an invite code. The phone
+# that scans it must give the address the invite was sent to, and then the six-digit code the
+# computer emails there, which proves the person can read that inbox. Only then is a key made, for
+# that one phone: the invite is used up, so a forwarded or copied invite is worth nothing.
+
+INVITE_DAYS = 7
+CODE_MINUTES = 15
+CODE_TRIES = 5      # wrong codes before that code stops working (a new one can be sent)
+EMAIL_TRIES = 5     # wrong email addresses before the invite is cancelled
+CODE_SENDS = 5      # codes emailed per invite
+SEND_GAP = 60       # seconds between codes
+
+
+class InviteError(Exception):
+    """The invite can't go on; the message says why, in the person's words."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass
+class Invite:
+    id: str
+    name: str
+    role: str
+    email: str
+    hash: str           # sha256 of the invite code in the QR code; the code itself isn't kept
+    created: float = field(default_factory=time.time)
+    expires: float = 0.0
+    email_tries: int = 0
+    sends: int = 0
+    last_sent: float = 0.0
+    code_hash: str = ""
+    code_expires: float = 0.0
+    code_tries: int = 0
+
+
+def normal_email(email: str) -> str:
+    return (email or "").strip().lower()
+
+
+def valid_email(email: str) -> bool:
+    import re
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email or ""))
+
+
+def _live_invites(data: dict) -> list[dict]:
+    """The invites not yet expired; expired ones are dropped from `data`."""
+    now = time.time()
+    data["invites"] = [i for i in data.get("invites", []) if i.get("expires", 0) > now]
+    return data["invites"]
+
+
+def invites() -> list[Invite]:
+    out = []
+    for i in _live_invites(_load()):
+        try:
+            out.append(Invite(**i))
+        except TypeError:
+            continue
+    return out
+
+
+def create_invite(name: str, role: str, email: str) -> tuple[Invite, str]:
+    """A new invite for one person; its code is returned once, for the emailed QR code."""
+    if role not in ROLES:
+        raise ValueError(f"Unknown role {role!r}")
+    email = normal_email(email)
+    if not valid_email(email):
+        raise ValueError("That isn't an email address")
+    token = secrets.token_urlsafe(24)
+    now = time.time()
+    invite = Invite(id=secrets.token_hex(6), name=name.strip()[:40] or "Shared phone", role=role,
+                    email=email, hash=_hash(token), created=now, expires=now + INVITE_DAYS * 86400)
+    with _lock:
+        data = _load()
+        _live_invites(data).append(asdict(invite))
+        _save(data)
+    return invite, token
+
+
+def cancel_invite(invite_id: str) -> bool:
+    with _lock:
+        data = _load()
+        before = len(_live_invites(data))
+        data["invites"] = [i for i in data["invites"] if i.get("id") != invite_id]
+        _save(data)
+        return len(data["invites"]) < before
+
+
+def _find(data: dict, token: str) -> dict:
+    digest = _hash(token or "")
+    for i in _live_invites(data):
+        if hmac.compare_digest(digest, i.get("hash", "")):
+            return i
+    raise InviteError("This invite has expired, was already used, or was cancelled. Ask for a "
+                      "new one.", 404)
+
+
+def _code_hash(invite: dict, code: str) -> str:
+    return _hash(f"{invite['id']}:{invite['hash']}:{code}")
+
+
+def start_invite(token: str, email: str, send_code) -> None:
+    """Check the address the person gives is the one the invite went to, then email it a code
+    with send_code(address, code). Too many wrong addresses cancel the invite."""
+    with _lock:
+        data = _load()
+        invite = _find(data, token)
+        now = time.time()
+        if not hmac.compare_digest(normal_email(email).encode(), invite["email"].encode()):
+            invite["email_tries"] = invite.get("email_tries", 0) + 1
+            if invite["email_tries"] >= EMAIL_TRIES:
+                data["invites"].remove(invite)
+                _save(data)
+                raise InviteError("That isn't the address this invite was sent to, so the invite "
+                                  "has been cancelled. Ask for a new one.", 403)
+            _save(data)
+            raise InviteError("That isn't the email address this invite was sent to. Enter the "
+                              "address the invite email came to.", 403)
+        if invite.get("sends", 0) >= CODE_SENDS:
+            raise InviteError("Too many codes have been sent for this invite. Ask for a new one.", 429)
+        if now - invite.get("last_sent", 0) < SEND_GAP:
+            raise InviteError("A code was sent less than a minute ago. Check your email, "
+                              "including the spam folder, or try again in a minute.", 429)
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        invite.update(sends=invite.get("sends", 0) + 1, last_sent=now, code_tries=0,
+                      code_hash=_code_hash(invite, code), code_expires=now + CODE_MINUTES * 60)
+        _save(data)
+        invite_id, address = invite["id"], invite["email"]
+    try:
+        send_code(address, code)
+    except Exception:
+        with _lock:  # not sent: don't count it, and let them try again at once
+            data = _load()
+            for i in _live_invites(data):
+                if i.get("id") == invite_id:
+                    i.update(sends=max(0, i.get("sends", 1) - 1), last_sent=0, code_hash="")
+            _save(data)
+        raise
+
+
+def finish_invite(token: str, code: str) -> tuple[Share, str]:
+    """The code start_invite emailed, from the phone: makes that person's key, once."""
+    with _lock:
+        data = _load()
+        invite = _find(data, token)
+        if not invite.get("code_hash") or time.time() > invite.get("code_expires", 0):
+            raise InviteError("That code has expired or stopped working. Tap Send a new code.", 410)
+        code = "".join(c for c in str(code or "") if c.isdigit())
+        if not hmac.compare_digest(_code_hash(invite, code), invite["code_hash"]):
+            invite["code_tries"] = invite.get("code_tries", 0) + 1
+            if invite["code_tries"] >= CODE_TRIES:
+                invite["code_hash"] = ""
+                _save(data)
+                raise InviteError("That code was wrong too many times, so it stopped working. "
+                                  "Tap Send a new code.", 403)
+            _save(data)
+            raise InviteError("That code isn't right. Check the newest email from Durham "
+                              "Listings.", 403)
+        data["invites"].remove(invite)
+        key = secrets.token_urlsafe(32)
+        share = Share(id=secrets.token_hex(6), name=invite["name"], role=invite["role"],
+                      hash=_hash(key), email=invite["email"])
+        data.setdefault("shares", []).append(asdict(share))
+        _save(data)
+    return share, key

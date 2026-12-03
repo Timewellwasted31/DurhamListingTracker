@@ -1,23 +1,24 @@
-"""Sharing the listings with someone else's phone: a QR code with its own key and level of access
-(accesskeys), and the list of phones they're shared with, each removable."""
+"""Sharing the listings with someone else's phone: an invite emailed to them that only works from
+their inbox (invitemail), or, with them at the computer, a QR code with its own key; each with
+its own level of access (accesskeys). Below, the phones they're shared with, each removable."""
 
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QRadioButton,
     QVBoxLayout, QWidget,
 )
 
 from listingtracker import accesskeys
+from listingtracker.invitemail import APP_DOWNLOAD
 
 WIDTH = 520
-# The phone app, for someone who doesn't have it yet: every release carries it under this name
-APP_DOWNLOAD = ("https://github.com/Timewellwasted31/DurhamListingTracker/releases/latest/"
-                "download/DurhamListings.apk")
+OK, BAD, MUTED = "#8fd18f", "#f07a7a", "#bbb"
 
 _FIELD = ("QLineEdit { background: #242444; color: #e8e8f0; border: 1px solid #2d2d5e; "
           "border-radius: 6px; padding: 6px 8px; font-size: 13px; }")
@@ -40,6 +41,10 @@ def _when(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%b %d, %Y") if ts else "never"
 
 
+class _Sent(QObject):
+    finished = Signal(str)  # empty when it worked, else what went wrong
+
+
 class ShareDialog(QDialog):
     def __init__(self, parent, pair_data: dict):
         super().__init__(parent)
@@ -52,9 +57,9 @@ class ShareDialog(QDialog):
         layout.setSpacing(10)
 
         intro = QLabel(
-            "Let a friend or family member see the listings you've found. They install the "
-            "Durham Listings app on their phone and scan the QR code made here. Each person gets "
-            "their own code, and you can remove anyone's access below at any time.")
+            "Let a friend or family member see the listings you've found. Email them an invite: "
+            "it only works for the person who can read that email. Or, with them here, make their "
+            "QR code for them to scan. You can remove anyone's access below at any time.")
         intro.setWordWrap(True)
         intro.setStyleSheet("font-size: 12px; color: #bbb;")
         layout.addWidget(intro)
@@ -66,16 +71,21 @@ class ShareDialog(QDialog):
         self.person.setPlaceholderText("e.g. Mom")
         self.person.setStyleSheet(_FIELD)
         form.addWidget(self.person, 0, 1)
-        form.addWidget(self._small("Shown on their phone as"), 1, 0)
+        form.addWidget(self._small("Their email"), 1, 0)
+        self.email = QLineEdit()
+        self.email.setPlaceholderText("For an emailed invite")
+        self.email.setStyleSheet(_FIELD)
+        form.addWidget(self.email, 1, 1)
+        form.addWidget(self._small("Shown on their phone as"), 2, 0)
         self.label = QLineEdit(accesskeys.label())
         self.label.setStyleSheet(_FIELD)
         self.label.editingFinished.connect(lambda: accesskeys.set_label(self.label.text()))
-        form.addWidget(self.label, 1, 1)
-        form.addWidget(self._small("Your name, on your comments"), 2, 0)
+        form.addWidget(self.label, 2, 1)
+        form.addWidget(self._small("Your name, on your comments"), 3, 0)
         self.owner = QLineEdit(accesskeys.owner_name())
         self.owner.setStyleSheet(_FIELD)
         self.owner.editingFinished.connect(lambda: accesskeys.set_owner_name(self.owner.text()))
-        form.addWidget(self.owner, 2, 1)
+        form.addWidget(self.owner, 3, 1)
         layout.addLayout(form)
 
         self.roles = QButtonGroup(self)
@@ -92,10 +102,9 @@ class ShareDialog(QDialog):
             layout.addWidget(help_text)
 
         make_row = QHBoxLayout()
-        self.make_btn = QPushButton("Make their QR code")
-        self.make_btn.setStyleSheet(_BUTTON)
-        self.make_btn.setCursor(Qt.PointingHandCursor)
-        self.make_btn.clicked.connect(self._make)
+        self.invite_btn = self._button("Email the invite", self._email_invite)
+        make_row.addWidget(self.invite_btn)
+        self.make_btn = self._button("Make their QR code", self._make)
         make_row.addWidget(self.make_btn)
         self.app_btn = QPushButton("They need the app first…")
         self.app_btn.setStyleSheet(_LINK)
@@ -104,6 +113,13 @@ class ShareDialog(QDialog):
         make_row.addWidget(self.app_btn)
         make_row.addStretch()
         layout.addLayout(make_row)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setVisible(False)
+        layout.addWidget(self.status)
+        self._sent = _Sent(self)
+        self._sent.finished.connect(self._invite_sent)
+        self._sending = ("", "")
 
         # The QR code once made: shown here once, never again
         self.qr_box = QWidget()
@@ -139,10 +155,7 @@ class ShareDialog(QDialog):
         self.list_box.setSpacing(4)
         layout.addLayout(self.list_box)
 
-        close_btn = QPushButton("Close")
-        close_btn.setStyleSheet(_BUTTON)
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.clicked.connect(self.accept)
+        close_btn = self._button("Close", self.accept)
         layout.addWidget(close_btn, alignment=Qt.AlignRight)
 
         self._fill_list()
@@ -154,11 +167,25 @@ class ShareDialog(QDialog):
         label.setStyleSheet("font-size: 12px; color: #aaa;")
         return label
 
+    @staticmethod
+    def _button(text: str, slot) -> QPushButton:
+        btn = QPushButton(text)
+        btn.setStyleSheet(_BUTTON)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.clicked.connect(slot)
+        return btn
+
     def _fit(self):
         self.setFixedHeight(self.layout().totalHeightForWidth(WIDTH))
 
     def _role(self) -> str:
         return self.roles.checkedButton().property("role")
+
+    def _say(self, text: str, color: str):
+        self.status.setText(text)
+        self.status.setStyleSheet(f"font-size: 12px; color: {color};")
+        self.status.setVisible(bool(text))
+        self._fit()
 
     def _show_qr(self, title: str, data: str, note: str):
         from listingtracker.ui.pair_dialog import _qr_pixmap
@@ -181,23 +208,84 @@ class ShareDialog(QDialog):
             "Their phone may ask to allow installing apps from the browser. Once it's "
             "installed, make their QR code and have them tap Scan QR Code in the app.")
 
-    def _make(self):
+    def _name(self) -> str:
+        """Their name, once the names typed in the boxes below it are kept; empty if not given."""
         accesskeys.set_label(self.label.text())
+        accesskeys.set_owner_name(self.owner.text())
         name = self.person.text().strip()
         if not name:
             self.person.setFocus()
             self.person.setPlaceholderText("Enter their name first")
+        return name
+
+    def _email_invite(self):
+        from listingtracker import addressmail
+        name = self._name()
+        if not name:
+            return
+        email = accesskeys.normal_email(self.email.text())
+        if not accesskeys.valid_email(email):
+            self.email.setFocus()
+            return self._say("Enter their email address to send them an invite.", BAD)
+        if not addressmail.configured():
+            return self._say("Invites are sent from your own email account. Set it up first: "
+                             "Recovery email, in the Pair Mobile window.", BAD)
+        role = self._role()
+        self.invite_btn.setEnabled(False)
+        self._sending = (name, email)
+        self._say(f"Sending {name}'s invite to {email}…", MUTED)
+
+        def work():
+            from listingtracker import invitemail
+            try:
+                invitemail.send_invite(name, role, email, self.pair_data)
+                self._sent.finished.emit("")
+            except (addressmail.MailError, ValueError) as e:  # worded for the user
+                self._sent.finished.emit(str(e))
+            except Exception as e:
+                self._sent.finished.emit(f"The invite couldn't be sent ({type(e).__name__}).")
+        threading.Thread(target=work, name="share-invite", daemon=True).start()
+
+    def _invite_sent(self, error: str):
+        self.invite_btn.setEnabled(True)
+        if error:
+            return self._say(error, BAD)
+        name, email = self._sending
+        self._say(f"Invite sent to {email}. {name} installs the app, opens the QR code picture "
+                  "from the email in it, and confirms with a code the computer emails to that "
+                  f"address. It works once, for {accesskeys.INVITE_DAYS} days.", OK)
+        self.person.clear()
+        self.email.clear()
+        self._fill_list()
+        self._fit()
+
+    def _make(self):
+        name = self._name()
+        if not name:
             return
         role = self._role()
-        _share, key = accesskeys.create(name, role)
+        email = accesskeys.normal_email(self.email.text())
+        _share, key = accesskeys.create(name, role, email if accesskeys.valid_email(email) else "")
+        self.status.setVisible(False)
         self._show_qr(
             f"{name}'s QR code ({accesskeys.ROLE_LABELS[role]})",
             share_payload(self.pair_data, key, role),
             f"In the Durham Listings app, {name} taps Scan QR Code (or Add a computer). "
             "This code is shown only now: it works until you remove it below.")
         self.person.clear()
+        self.email.clear()
         self._fill_list()
         self._fit()
+
+    def _row(self, html: str, button: str, slot) -> QWidget:
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        text = QLabel(html)
+        text.setStyleSheet("font-size: 12px;")
+        h.addWidget(text, 1)
+        h.addWidget(self._button(button, slot))
+        return row
 
     def _fill_list(self):
         while self.list_box.count():
@@ -205,35 +293,43 @@ class ShareDialog(QDialog):
             if item.widget():
                 item.widget().hide()  # gone now, not only once Qt gets round to deleting it
                 item.widget().deleteLater()
-        items = accesskeys.shares()
-        if not items:
+        items, pending = accesskeys.shares(), accesskeys.invites()
+        if not items and not pending:
             empty = QLabel("Nobody yet.")
             empty.setStyleSheet("font-size: 12px; color: #888;")
             self.list_box.addWidget(empty)
             return
         for share in items:
-            row = QWidget()
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 0, 0, 0)
-            text = QLabel(f"<b>{_esc(share.name)}</b> · {accesskeys.ROLE_LABELS.get(share.role, share.role)}"
-                          f"<span style='color:#888'> · last used {_when(share.last_used)}</span>")
-            text.setStyleSheet("font-size: 12px;")
-            h.addWidget(text, 1)
-            remove = QPushButton("Remove")
-            remove.setStyleSheet(_BUTTON)
-            remove.setCursor(Qt.PointingHandCursor)
-            remove.clicked.connect(lambda _=False, s=share: self._remove(s))
-            h.addWidget(remove)
-            self.list_box.addWidget(row)
+            self.list_box.addWidget(self._row(
+                f"<b>{_esc(share.name)}</b> · {accesskeys.ROLE_LABELS.get(share.role, share.role)}"
+                f"<span style='color:#888'> · last used {_when(share.last_used)}</span>",
+                "Remove", lambda _=False, s=share: self._remove(s)))
+        for invite in pending:
+            self.list_box.addWidget(self._row(
+                f"<b>{_esc(invite.name)}</b> · {accesskeys.ROLE_LABELS.get(invite.role, invite.role)}"
+                f"<span style='color:#888'> · invite emailed to {_esc(invite.email)}, until "
+                f"{_when(invite.expires)}</span>",
+                "Cancel", lambda _=False, i=invite: self._cancel(i)))
 
     def _remove(self, share):
         from PySide6.QtWidgets import QMessageBox
         if QMessageBox.question(
                 self, "Remove Access",
                 f"Remove {share.name}'s access? Their phone stops seeing your listings right away. "
-                "You can share with them again later with a new QR code.") != QMessageBox.Yes:
+                "You can share with them again later.") != QMessageBox.Yes:
             return
         accesskeys.remove(share.id)
+        self._fill_list()
+        self._fit()
+
+    def _cancel(self, invite):
+        from PySide6.QtWidgets import QMessageBox
+        if QMessageBox.question(
+                self, "Cancel Invite",
+                f"Cancel the invite emailed to {invite.email}? It stops working right away.") \
+                != QMessageBox.Yes:
+            return
+        accesskeys.cancel_invite(invite.id)
         self._fill_list()
         self._fit()
 

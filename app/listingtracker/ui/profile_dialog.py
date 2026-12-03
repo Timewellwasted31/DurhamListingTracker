@@ -770,6 +770,7 @@ class ProfileDialog(QDialog):
             real_monthly_expenses=self.real_expenses.value(),
             contract_rate=self.rate.value(),
             amortization_years=self.amort.value(),
+            mortgage_rates=list(getattr(self.profile, "mortgage_rates", None) or []),
             gds_limit=self.gds.value(),
             tds_limit=self.tds.value(),
             first_time_buyer=self.ftb.isChecked(),

@@ -213,13 +213,18 @@ def shown_address(url: str) -> str:
     return url.split("://", 1)[-1].rstrip("/")
 
 
-def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMessage:
+def compose(sender: str, url: str, test: bool = False, to: str = "", owner: str = "") -> EmailMessage:
+    """The new-address email: to the user, or with `owner` to someone the owner shared the
+    listings with (invitemail)."""
     # No link into the app: Gmail removes links that aren't web addresses. The phone app fills in
     # the address copied from this email instead.
     address = shown_address(url)
     when = datetime.now().strftime("%B %-d at %-I:%M %p") if os.name != "nt" \
         else datetime.now().strftime("%B %#d at %#I:%M %p")
-    if test:
+    if owner:
+        opening = (f"The internet address of {owner}'s computer changed ({when}), so the Durham "
+                   f"Listings app can't find {owner}'s listings until you give it the new one.")
+    elif test:
         opening = ("This is how the email will look when your home's internet address changes. "
                    "Your computer's address right now is below.")
     else:
@@ -250,6 +255,7 @@ def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMes
     )
     msg = EmailMessage()
     msg["Subject"] = ("Durham Listings: test email" if test
+                      else f"Durham Listings: {owner}'s computer has a new address" if owner
                       else "Durham Listings: your computer has a new address")
     msg["From"] = sender
     msg["To"] = to or sender
@@ -263,10 +269,15 @@ def compose(sender: str, url: str, test: bool = False, to: str = "") -> EmailMes
 def address_qr_png(address: str) -> bytes:
     """A QR code holding only the address ("host:port"). The phone app reads it to reconnect its
     existing pairing; it carries no key, so the email is no more sensitive than the address."""
+    return qr_png(address)
+
+
+def qr_png(data: str) -> bytes:
+    """A QR code picture, large enough for the phone app to read from a saved copy."""
     import qrcode
     from io import BytesIO
     qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=16, border=4)
-    qr.add_data(address)
+    qr.add_data(data)
     qr.make(fit=True)
     buf = BytesIO()
     qr.make_image(fill_color="black", back_color="white").save(buf, format="PNG")
@@ -393,6 +404,30 @@ def _send(state: dict, msg: EmailMessage) -> None:
         "server.", password))
 
 
+def load_state() -> dict:
+    return _load()
+
+
+def save_state(state: dict) -> None:
+    _save(state)
+
+
+def send(msg: EmailMessage) -> None:
+    """Send an email from the user's account (msg's "To" set, "From" filled in here); raises
+    MailError."""
+    state = _load()
+    if not (state.get("email") and state.get("password")):
+        raise MailError("Set up your email first: Pair Mobile → Recovery email.")
+    del msg["From"]
+    msg["From"] = state["email"]
+    found = state.get("server")
+    _send(state, msg)
+    if state.get("server") != found:  # found the mail server: keep it, and nothing else
+        fresh = _load()
+        fresh["server"] = state["server"]
+        _save(fresh)
+
+
 def send_test(url: str) -> None:
     """Send the email now, with the current address; raises MailError."""
     state = _load()
@@ -406,10 +441,17 @@ def send_test(url: str) -> None:
 
 def on_address(url: str) -> None:
     """Called whenever the computer checks how it can be reached from outside: emails the address
-    when it differs from the last one emailed. A failed email is tried again on the next check."""
+    when it differs from the last one emailed, to the user and to the people who joined by an
+    emailed invite (invitemail). A failed email is tried again on the next check."""
     state = _load()
     if not (state.get("email") and state.get("password")) or not is_server_url(url):
         return
+    try:
+        from listingtracker import invitemail
+        invitemail.on_address(url)
+    except Exception as e:
+        logger.warning("Couldn't email the new address to shared phones (%s)", type(e).__name__)
+    state = _load()
     if state.get("mailed_url") == url:
         return
     try:

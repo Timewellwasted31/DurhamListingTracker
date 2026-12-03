@@ -338,14 +338,17 @@ def _tabs(lst, snap, dom) -> dict:
                                list_price=snap.list_price, sqft=sqft)
         setup = detailtabs.offer_setup(snap, dom, peers, cfg)
         setup["figures"] = detailtabs.offer_figures(
-            snap, setup["default_offer"], detailtabs.down_payment_range(setup["default_offer"], cfg)[0], cfg)
+            snap, setup["default_offer"], detailtabs.down_payment_range(setup["default_offer"], cfg)[0],
+            cfg, _rates(cfg, profile))
         tabs["offer"] = setup
     return _compact(tabs)
 
 
 @app.get("/api/listings/{listing_id}/offer")
-def offer_figures(listing_id: int, offer: float, down: float = 0, _=Depends(require("peer"))):
-    """The Offer tab's figures for an offer price and down payment."""
+def offer_figures(listing_id: int, offer: float, down: float = 0, rate: Optional[int] = None,
+                  _=Depends(require("peer"))):
+    """The Offer tab's figures for an offer price and down payment, at each of the buyer's
+    mortgage rates, the picked one (by its place in the list) in full."""
     from listingtracker import detailtabs
     from listingtracker.db import get_latest_snapshot
 
@@ -353,7 +356,13 @@ def offer_figures(listing_id: int, offer: float, down: float = 0, _=Depends(requ
     if not snap or not snap.list_price:
         raise HTTPException(status_code=404, detail="No price for this listing")
     offer = max(snap.list_price * 0.5, min(offer, snap.list_price * 1.5))
-    return detailtabs.offer_figures(snap, offer, down, _buyer()[0])
+    cfg, profile = _buyer()
+    return detailtabs.offer_figures(snap, offer, down, cfg, _rates(cfg, profile), rate)
+
+
+def _rates(cfg, profile) -> list[dict]:
+    from listingtracker.profiles import rate_options
+    return rate_options(profile, cfg.contract_rate, cfg.amortization_years)
 
 
 def _route(route, current=None) -> Optional[dict]:
@@ -771,8 +780,32 @@ PROFILE_FIELDS = (
 def _profile_view(profile, role: str) -> dict:
     if not profile:
         return {"profile": None, "editable": role == "admin"}
+    from listingtracker.profiles import rate_options
     return {"profile": profile.name, "editable": role == "admin",
-            "fields": {name: getattr(profile, name) for name, *_ in PROFILE_FIELDS}}
+            "fields": {name: getattr(profile, name) for name, *_ in PROFILE_FIELDS},
+            "rates": rate_options(profile, profile.contract_rate, profile.amortization_years)}
+
+
+def _rates_from(value) -> list[dict]:
+    """The phone's list of mortgage rates, checked; exactly one of them is the main one."""
+    from listingtracker.profiles import MAX_RATES, RATE_AMORTIZATIONS, RATE_KINDS, RATE_TERMS
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_RATES:
+        raise HTTPException(status_code=400, detail=f"Give from 1 to {MAX_RATES} mortgage rates")
+    rates = []
+    for r in value:
+        if not isinstance(r, dict):
+            raise HTTPException(status_code=400, detail="Each mortgage rate should be an object")
+        rate, term, amort = r.get("rate"), r.get("term"), r.get("amortization")
+        if (r.get("kind") not in RATE_KINDS or isinstance(term, bool) or term not in RATE_TERMS
+                or isinstance(amort, bool) or amort not in RATE_AMORTIZATIONS
+                or isinstance(rate, bool) or not isinstance(rate, (int, float))
+                or not 0.001 <= rate <= 0.2):
+            raise HTTPException(status_code=400, detail="A mortgage rate is out of range")
+        rates.append({"kind": r["kind"], "term": int(term), "rate": float(rate),
+                      "amortization": int(amort), "main": r.get("main") is True})
+    if sum(r["main"] for r in rates) != 1:
+        raise HTTPException(status_code=400, detail="Choose one main mortgage rate")
+    return rates
 
 
 @app.get("/api/profile")
@@ -813,6 +846,11 @@ async def update_buyer_profile(request: Request, role: str = Depends(require("ad
             if not low <= value <= high:
                 raise HTTPException(status_code=400, detail=f"{name} should be from {low} to {high}")
         setattr(profile, name, value)
+    if "rates" in body:
+        # The main rate is the one every listing's monthly cost and qualifying use
+        profile.mortgage_rates = _rates_from(body["rates"])
+        main = next(r for r in profile.mortgage_rates if r["main"])
+        profile.contract_rate, profile.amortization_years = main["rate"], main["amortization"]
     save_profile(profile)
     if operations.available:
         operations.request_profile_reload()
@@ -888,6 +926,52 @@ def pair_info(request: Request):
             remote={"status": _remote.status, "message": _remote.message},
         )
     return info
+
+
+# ---------------------------------------------------------------------------
+# Emailed invites (accesskeys, invitemail). No key: the phone has none yet. The invite code
+# alone isn't enough either: the phone must give the address the invite was sent to, then the
+# code emailed there. Only over HTTPS, since the answer is the phone's new key.
+# ---------------------------------------------------------------------------
+
+def _invite_fields(request: Request, body: dict, *names: str) -> list[str]:
+    if request.url.scheme != "https":
+        raise HTTPException(status_code=403, detail="Invites are only accepted over a secure connection")
+    values = [body.get(n) for n in names]
+    if not all(isinstance(v, str) and 0 < len(v) <= 320 for v in values):
+        raise HTTPException(status_code=400, detail="Something is missing from the request")
+    return values
+
+
+@app.post("/api/invite/start")
+async def invite_start(request: Request):
+    """Emails a code to the invite's address, once the phone gives that address."""
+    from starlette.concurrency import run_in_threadpool
+    from listingtracker import accesskeys, addressmail, invitemail
+    token, email = _invite_fields(request, await _json_body(request), "invite", "email")
+    try:
+        await run_in_threadpool(accesskeys.start_invite, token, email, invitemail.send_code)
+    except accesskeys.InviteError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    except addressmail.MailError as e:
+        logger.warning("Couldn't email an invite code: %s", e)
+        raise HTTPException(status_code=503, detail=(
+            f"{accesskeys.owner_name()}'s computer couldn't send the email just now. Try again "
+            "in a few minutes.")) from None
+    return {"sent": True}
+
+
+@app.post("/api/invite/finish")
+async def invite_finish(request: Request):
+    """The emailed code: answers with this phone's own key, made now, once."""
+    from listingtracker import accesskeys
+    token, code = _invite_fields(request, await _json_body(request), "invite", "code")
+    try:
+        share, key = accesskeys.finish_invite(token, code)
+    except accesskeys.InviteError as e:
+        raise HTTPException(status_code=e.status, detail=str(e)) from None
+    logger.info("An emailed invite was accepted (%s access)", share.role)
+    return {"key": key, "role": share.role, "name": accesskeys.label()}
 
 
 def setup_logging() -> None:

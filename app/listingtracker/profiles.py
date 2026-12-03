@@ -47,6 +47,10 @@ class BuyerProfile:
     gds_limit: float = _FC.gds_limit
     tds_limit: float = _FC.tds_limit
     first_time_buyer: bool = _FC.first_time_buyer
+    # Rates to compare on each listing's Offer tab: {"kind": "fixed"|"variable", "term": years,
+    # "rate": fraction, "amortization": years, "main": bool}. The main one is contract_rate and
+    # amortization_years, which every listing's monthly cost and qualifying use.
+    mortgage_rates: list[dict] = field(default_factory=list)
 
     # --- Utility estimates (defaults from FinanceConfig) ---
     lender_heat_estimate: float = _FC.lender_heat_estimate
@@ -160,6 +164,39 @@ class BuyerProfile:
         if self.work_lat or self.work_lon:
             return (self.work_lat, self.work_lon)
         return None
+
+
+RATE_KINDS = ("fixed", "variable")
+RATE_TERMS = range(1, 11)  # years
+RATE_AMORTIZATIONS = (25, 30)  # years
+MAX_RATES = 10
+
+
+def rate_options(profile: Optional[BuyerProfile], contract_rate: float,
+                 amortization_years: int) -> list[dict]:
+    """The profile's mortgage rates, its main one first matched to the rate in use (the desktop
+    edits only that one). With none saved, the rate in use is the only one: a 5-year fixed."""
+    rates = []
+    for r in (profile.mortgage_rates if profile else None) or []:
+        try:
+            rates.append({"kind": r["kind"] if r.get("kind") in RATE_KINDS else "fixed",
+                          "term": int(r.get("term") or 5), "rate": float(r["rate"]),
+                          "amortization": int(r.get("amortization") or amortization_years),
+                          "main": bool(r.get("main"))})
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+    if not rates:
+        rates = [{"kind": "fixed", "term": 5, "rate": contract_rate,
+                  "amortization": amortization_years, "main": True}]
+    main = next((i for i, r in enumerate(rates) if r["main"]), 0)
+    for i, r in enumerate(rates):
+        r["main"] = i == main
+    rates[main].update(rate=contract_rate, amortization=amortization_years)
+    return rates
+
+
+def rate_label(r: dict) -> str:
+    return f"{r['term']}-yr {r['kind']}"
 
 
 def _profile_path(name: str) -> Path:

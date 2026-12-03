@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from datetime import date
 from typing import Optional
 
 from listingtracker.finance import (
-    FinanceConfig, _calc_dp_scenario, cash_left_after_close, down_payment_for_budget,
+    FinanceConfig, _calc_dp_scenario, balance_after, cash_left_after_close, down_payment_for_budget,
     down_payment_required, fee_per_sqft, first_time_buyer_rebate, max_qualifying_price,
     monthly_carrying_cost, ontario_land_transfer_tax, price_per_sqft, price_target_for_budget,
 )
@@ -311,9 +312,42 @@ def offer_setup(snap: Snapshot, dom: Optional[int], peer_stats: Optional[dict],
     }
 
 
-def offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig) -> dict:
+def offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig,
+                  rates: Optional[list[dict]] = None, pick: Optional[int] = None) -> dict:
     """The mortgage and closing figures for an offer and down payment (the down payment is kept
-    within what the price allows and the buyer has)."""
+    within what the price allows and the buyer has). With the buyer's mortgage rates (see
+    profiles.rate_options), each one's payments too, and the figures use the picked rate (the
+    main one when none is picked, or the pick is gone)."""
+    if rates:
+        if pick is None or not 0 <= pick < len(rates):
+            pick = next((i for i, r in enumerate(rates) if r.get("main")), 0)
+        cfg = replace(cfg, contract_rate=rates[pick]["rate"],
+                      amortization_years=rates[pick]["amortization"])
+    out = _offer_figures(snap, offer, down, cfg)
+    if rates:
+        out["picked"] = pick
+        out["rates"] = [_rate_figures(snap, out, cfg, r) for r in rates]
+    return out
+
+
+def _rate_figures(snap: Snapshot, figures: dict, cfg: FinanceConfig, r: dict) -> dict:
+    """One mortgage rate's payments for the offer: monthly, and what the term comes to."""
+    rcfg = replace(cfg, contract_rate=r["rate"], amortization_years=r["amortization"])
+    s = _calc_dp_scenario(figures["offer"], figures["down"], snap.maintenance_fee or 0,
+                          snap.taxes_annual or 0, snap.fee_includes or "", rcfg)
+    months = r["term"] * 12
+    owed = balance_after(s["total_mortgage"], r["rate"], r["amortization"], months)
+    paid = s["monthly_pi"] * min(months, r["amortization"] * 12)
+    return {
+        "kind": r["kind"], "term": r["term"], "rate_pct": r["rate"] * 100,
+        "amortization": r["amortization"], "main": r["main"],
+        "monthly_pi": s["monthly_pi"], "monthly_total": s["monthly_total"],
+        "term_interest": paid - (s["total_mortgage"] - owed), "owed_after_term": owed,
+        "total_interest": s["total_interest"],
+    }
+
+
+def _offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig) -> dict:
     min_dp, max_dp = down_payment_range(offer, cfg)
     down = max(min_dp, min(down, max_dp))
     fee_includes = snap.fee_includes or ""

@@ -51,4 +51,15 @@
     <string name="update_signature">The update wasn\'t installed: it was built with a different signing key than this app. Install it from the release page instead.</string>
     <string name="update_failed">The update wasn\'t installed (%1$s).</string>
     <string name="fingerprint_needed">This address is incomplete. Copy the full server address from the desktop app: it ends with # followed by a long code.</string>
+    <string name="invite_title">Confirm it\'s you</string>
+    <string name="invite_email_message">This invite to %1$s was emailed to one address. Enter that address, and the app emails you a code there to confirm it\'s you.</string>
+    <string name="invite_email_hint">Your email address</string>
+    <string name="invite_send_code">Send code</string>
+    <string name="invite_code_title">Enter the code</string>
+    <string name="invite_code_message">Enter the 6-digit code just emailed to %1$s. Check the spam folder if it isn\'t there.</string>
+    <string name="invite_code_hint">6-digit code</string>
+    <string name="invite_confirm">Confirm</string>
+    <string name="invite_new_code">Send a new code</string>
+    <string name="invite_unreachable">Couldn\'t reach the computer that sent this invite. Check this phone has internet, and try again.</string>
+    <string name="invite_needs_secure">This invite can\'t be used: the computer that sent it had no secure address. Ask for a new one.</string>
 </resources>
