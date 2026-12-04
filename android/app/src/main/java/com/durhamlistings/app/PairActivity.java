@@ -606,6 +606,12 @@ public class PairActivity extends AppCompatActivity {
                 List<String> fresh = RouterLookup.newAddresses(this, urls);
                 if (!fresh.isEmpty()) first = ServerLink.firstReachable(this, fresh, apiKey, fp);
             }
+            if (first == null) {
+                // The router may have given the computer a new home-network address: look for it
+                // on this Wi-Fi (only the computer whose certificate matches is sent the key)
+                List<String> nearby = LocalSearch.newAddresses(this, urls);
+                if (!nearby.isEmpty()) first = ServerLink.firstReachable(this, nearby, apiKey, fp);
+            }
             final ServerLink.Reached reached = first;
             if (reached != null) {
                 // Whatever went wrong while it was out of reach goes to the computer now

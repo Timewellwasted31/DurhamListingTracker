@@ -121,7 +121,7 @@ final class RouterLookup {
     }
 
     /** The Wi-Fi network itself, so a VPN on the phone doesn't carry the search elsewhere. */
-    private static Network wifiNetwork(Context context) {
+    static Network wifiNetwork(Context context) {
         ConnectivityManager cm = (ConnectivityManager)
                 context.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
         for (Network n : cm.getAllNetworks()) {

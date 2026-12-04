@@ -650,9 +650,16 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .good-fg { color: var(--green); } .ok-fg { color: var(--orange); } .poor-fg { color: var(--red); }
 .slider-row { display: flex; align-items: center; gap: 10px; }
 .slider-row input[type=range] { flex: 1; accent-color: #81d4fa; }
-.slider-row .amount { font-weight: 700; min-width: 92px; text-align: right; }
+.slider-row input[type=range] { min-width: 70px; }
+/* The amount reads like a figure, and is underlined to show it can be typed over */
+.slider-row input.amount {
+  width: 104px; padding: 4px 2px; border: none; border-bottom: 1px dashed var(--text2); border-radius: 0;
+  background: transparent; color: var(--text); font-weight: 700; font-size: 16px; text-align: right;
+}
+.slider-row input.amount:focus { outline: none; border-bottom: 1px solid #81d4fa; }
+.slider-row .pct-box { display: flex; align-items: center; gap: 3px; font-weight: 700; color: var(--text2); }
 .slider-row input[type=number] {
-  width: 62px; padding: 6px; border-radius: 6px; border: 1px solid var(--border);
+  width: 58px; padding: 6px 4px; border-radius: 6px; border: 1px solid var(--border);
   background: var(--surface2); color: var(--text); font-weight: 700; text-align: center;
 }
 .suggest-btn {
@@ -2017,6 +2024,7 @@ try { const v = localStorage.getItem('offerRatePick'); offerRatePick = v === nul
 function renderOffer(o) {
   if (!o) return '';
   const f = o.figures;
+  offerNow = f.offer;
   const pctOf = (n, of) => of > 0 ? Math.round(n / of * 100) : 0;
   // The rate picked on another listing: these figures come at the main rate, so ask again
   if (offerRatePick != null && f.rates && offerRatePick !== f.picked && offerRatePick < f.rates.length) offerFetchSoon();
@@ -2027,16 +2035,16 @@ function renderOffer(o) {
     <div class="tab-head">Your Offer</div>
     <div class="slider-row">
       <input type="range" id="offerRange" min="${Math.ceil(o.offer_min / 1000) * 1000}" max="${o.offer_max}" step="1000" value="${f.offer}" oninput="offerMoved()">
-      <span class="amount" id="offerAmount">${formatPrice(f.offer)}</span>
-      <input type="number" id="offerPct" min="70" max="105" value="${pctOf(f.offer, o.price)}" onchange="offerPctSet()">
+      <input type="text" inputmode="numeric" class="amount" id="offerAmount" value="${money(f.offer)}" aria-label="Offer amount" onfocus="amountEdit(this)" onblur="offerAmountSet()" onkeydown="if (event.key === 'Enter') this.blur()">
+      <span class="pct-box"><input type="number" inputmode="decimal" id="offerPct" min="70" max="105" step="0.1" value="${pctText(f.offer, o.price)}" aria-label="Offer, percent of asking" onchange="offerPctSet()">%</span>
     </div>
     <div class="afford-note" style="margin-top:4px">Range: ${formatPrice(o.range[0])} &ndash; ${formatPrice(o.range[1])} (${o.pct_range[0]}% &ndash; ${o.pct_range[1]}%)</div>
     ${o.suggested ? `<button class="suggest-btn" onclick="offerSuggested()">Suggested: ${formatPrice(o.suggested)} (${pctOf(o.suggested, o.price)}%)</button>` : ''}
     <div class="tab-head">Down Payment</div>
     <div class="slider-row">
       <input type="range" id="downRange" min="${f.down_min}" max="${f.down_max}" step="1" value="${f.down}" oninput="downMoved()">
-      <span class="amount" id="downAmount">${formatPrice(f.down)}</span>
-      <input type="number" id="downPct" min="5" max="99" value="${pctOf(f.down, f.offer)}" onchange="downPctSet()">
+      <input type="text" inputmode="numeric" class="amount" id="downAmount" value="${money(f.down)}" aria-label="Down payment amount" onfocus="amountEdit(this)" onblur="downAmountSet()" onkeydown="if (event.key === 'Enter') this.blur()">
+      <span class="pct-box"><input type="number" inputmode="decimal" id="downPct" min="5" max="99" step="0.1" value="${pctText(f.down, f.offer)}" aria-label="Down payment, percent of the offer" onchange="downPctSet()">%</span>
     </div>
     <div id="offerFigures">${offerFiguresHtml(f)}</div>
     <div class="mini-btns no-viewer">
@@ -2100,12 +2108,32 @@ function pickOfferRate(i) {
 }
 
 let triedOffer = null;  // {id, price}: the offer last set in the Offer tab, to suggest from the Budget tab
+// The offer to the dollar: one typed in ($317,500) is kept as typed, though the slider moves in
+// steps of $1,000
+let offerNow = 0;
+// A share as the % boxes show it: whole when it is, else to a tenth (92.9)
+const pctText = (n, of) => of > 0 ? Math.round(n / of * 1000) / 10 : 0;
+// Typing an amount: the bare number to edit, all of it selected
+function amountEdit(el) {
+  el.value = String(el.value).replace(/[^\d]/g, '');
+  el.select();
+  // The tap that focused it ends after this and would drop a caret into the text instead
+  el.addEventListener('pointerup', e => { e.preventDefault(); el.select(); }, { once: true });
+  el.addEventListener('mouseup', e => e.preventDefault(), { once: true });
+}
+// "$317,500", "317500" or "317.5k" as dollars; null if it isn't a number
+function amountTyped(text) {
+  const t = String(text).toLowerCase().replace(/[$,\s]/g, '');
+  const m = t.match(/^(\d+(?:\.\d+)?)(k)?$/);
+  return m ? Math.round(parseFloat(m[1]) * (m[2] ? 1000 : 1)) : null;
+}
 function offerShow(offer) {
+  offerNow = offer;
   triedOffer = { id: currentDetailId, price: offer };
   const price = detailData.tabs.offer.price;
   $('offerRange').value = offer;
-  $('offerAmount').innerHTML = formatPrice(offer);
-  $('offerPct').value = Math.round(offer / price * 100);
+  $('offerAmount').value = money(offer);
+  $('offerPct').value = pctText(offer, price);
   offerFetchSoon();
 }
 function offerMoved() { offerShow(+$('offerRange').value); }
@@ -2113,17 +2141,31 @@ function offerPctSet() {
   const price = detailData.tabs.offer.price;
   offerShow(Math.floor(price * Math.max(70, Math.min(105, +$('offerPct').value || 0)) / 100));
 }
+// An amount typed in: kept between the slider's ends, and the % box follows it
+function offerAmountSet() {
+  const typed = amountTyped($('offerAmount').value), o = detailData.tabs.offer;
+  if (typed == null) { $('offerAmount').value = money(offerNow); return; }
+  const offer = Math.max(+$('offerRange').min, Math.min(o.offer_max, typed));
+  if (offer === offerNow) { $('offerAmount').value = money(offer); return; }
+  offerShow(offer);
+}
 function offerSuggested() { offerShow(detailData.tabs.offer.suggested); }
 function downShow(down) {
-  $('downAmount').innerHTML = formatPrice(down);
-  $('downPct').value = Math.round(down / +$('offerRange').value * 100);
+  $('downAmount').value = money(down);
+  $('downPct').value = pctText(down, offerNow);
   offerFetchSoon();
 }
 function downMoved() { downShow(+$('downRange').value); }
 function downPctSet() {
-  const down = Math.floor(+$('offerRange').value * (+$('downPct').value || 0) / 100);
+  const down = Math.floor(offerNow * (+$('downPct').value || 0) / 100);
   $('downRange').value = down;  // the slider keeps it within what's allowed
   downShow(+$('downRange').value);
+}
+function downAmountSet() {
+  const typed = amountTyped($('downAmount').value), dr = $('downRange');
+  if (typed == null) { $('downAmount').value = money(+dr.value); return; }
+  dr.value = typed;  // the slider keeps it within what's allowed
+  downShow(+dr.value);
 }
 
 // Asks once the finger rests, and only the latest answer is shown
@@ -2133,12 +2175,13 @@ function offerFetchSoon() {
     const seq = ++offerSeq, id = currentDetailId;
     try {
       const pick = offerRatePick != null ? `&rate=${offerRatePick}` : '';
-      const f = await apiFetch(`/api/listings/${id}/offer?offer=${+$('offerRange').value}&down=${+$('downRange').value}${pick}`);
+      const f = await apiFetch(`/api/listings/${id}/offer?offer=${offerNow}&down=${+$('downRange').value}${pick}`);
       if (seq !== offerSeq || id !== currentDetailId || !$('offerFigures')) return;
       const dr = $('downRange');
       dr.min = f.down_min; dr.max = f.down_max; dr.value = f.down;
-      $('downAmount').innerHTML = formatPrice(f.down);
-      $('downPct').value = Math.round(f.down / f.offer * 100);
+      // Not while it's being typed in
+      if (document.activeElement !== $('downAmount')) $('downAmount').value = money(f.down);
+      $('downPct').value = pctText(f.down, f.offer);
       $('offerFigures').innerHTML = offerFiguresHtml(f);
     } catch(e) {
       if (seq === offerSeq && $('offerFigures')) $('offerFigures').innerHTML =
@@ -2248,7 +2291,7 @@ async function removeOfferSuggestion(kind) {
 
 // From the Offer tab: the offer set there becomes a suggestion, then the Budget tab shows it
 async function useTriedOffer(kind) {
-  const offer = +$('offerRange').value;
+  const offer = offerNow;
   if (!offerSugg) {
     try { offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers`); } catch(e) {}
   }
