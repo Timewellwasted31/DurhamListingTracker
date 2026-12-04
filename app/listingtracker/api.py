@@ -213,12 +213,14 @@ def _buyer_summary(cfg, profile) -> dict:
 def _money(snap, cfg) -> dict:
     """Whether the buyer qualifies at the asking price, and the monthly all-in cost."""
     from listingtracker.finance import monthly_carrying_cost, qualifies
+    from listingtracker.lastcheck import can_buy
 
     if not snap or not snap.list_price:
         return {}
     args = (snap.list_price, snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg)
     return {
-        "qualifies": qualifies(*args) if cfg.annual_income > 0 else None,
+        # A sold home can't be bought, so it neither qualifies nor fails to
+        "qualifies": qualifies(*args) if cfg.annual_income > 0 and can_buy(getattr(snap, "status", None)) else None,
         "monthly": round(monthly_carrying_cost(*args)),
         "pos": True if snap.power_of_sale else None,
     }

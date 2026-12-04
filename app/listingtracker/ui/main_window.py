@@ -1179,6 +1179,8 @@ class MainWindow(QMainWindow):
                 )
                 vscore = vm.score or 0.0
 
+            if qualifies_only and snap and not lastcheck.can_buy(snap.status):
+                continue  # sold or withdrawn: there's nothing to buy
             if qualifies_only and snap and snap.list_price:
                 if not qualifies(
                     snap.list_price, snap.maintenance_fee or 0,
@@ -2008,7 +2010,7 @@ class MainWindow(QMainWindow):
                 q = qualifies(
                     snap.list_price or 0, snap.maintenance_fee or 0,
                     snap.taxes_annual or 0, fee_includes, cfg
-                ) if snap.list_price else ""
+                ) if snap.list_price and lastcheck.can_buy(snap.status) else ""
 
                 classification = ""
                 if profile and snap.list_price:

@@ -139,3 +139,23 @@ def test_condos_ca_reads_the_home_not_its_own_office():
     parsed = CondosAdapter().parse(CONDOS_PAGE, url=url)
     assert (parsed["unit"], parsed["address"], parsed["city"]) == ("209", "290 Liberty Street N", "Clarington")
     assert parsed["list_price"] == 539999
+
+
+@pytest.mark.parametrize("status, buyable", [
+    ("FOR_SALE", True), ("UNKNOWN", True), ("SOLD", False), ("SOLD_CONDITIONAL", False),
+    ("TERMINATED", False), ("EXPIRED", False), ("DELISTED", False), (Status.SOLD, False),
+])
+def test_only_a_home_on_the_market_can_be_bought(status, buyable):
+    from listingtracker.lastcheck import can_buy
+    assert can_buy(status) is buyable
+
+
+def test_a_sold_home_never_qualifies():
+    from listingtracker.api import _money
+    from listingtracker.finance import FinanceConfig
+    cfg = FinanceConfig(annual_income=250000)
+    snap = Snapshot(listing_id=1, fetched_at="2026-12-04", list_price=300000.0, status=Status.FOR_SALE.value)
+    assert _money(snap, cfg)["qualifies"] is True
+    snap.status = Status.SOLD.value
+    money = _money(snap, cfg)
+    assert money["qualifies"] is None and money["monthly"] > 0  # neither "Qualifies" nor "Doesn't"

@@ -20,6 +20,14 @@ logger = logging.getLogger(__name__)
 PATH = DATA_DIR / "last_changes.json"
 SEVERITY_ORDER = {"critical": 0, "warning": 1, "info": 2}
 SOLD = {Status.SOLD.value, Status.SOLD_CONDITIONAL.value}
+# Taken off the market: like a sold home, there's nothing to buy
+OFF_MARKET = {Status.TERMINATED.value, Status.EXPIRED.value, Status.DELISTED.value}
+
+
+def can_buy(status) -> bool:
+    """Whether a home with this status can still be bought: a sold or withdrawn one can't, so it
+    never "qualifies". An unknown status gets the benefit of the doubt."""
+    return getattr(status, "value", status) not in SOLD | OFF_MARKET
 
 
 def save(changes: Iterable, new_ids: Iterable[int] = (), job: str = "recheck",

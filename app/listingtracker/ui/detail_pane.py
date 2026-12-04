@@ -25,6 +25,7 @@ from listingtracker.finance import (
 )
 from listingtracker.crossref import CrossRefResult, EnrichmentResult, EnrichmentItem
 from listingtracker.search import check_deal_breakers
+from listingtracker.lastcheck import can_buy
 from listingtracker.valuescore import compute_value_metrics, ValueMetrics
 from listingtracker.areanews import AreaNews, CATEGORY_LABELS, SCOPES
 from listingtracker.profiles import BuyerProfile
@@ -708,7 +709,9 @@ class DetailPane(QWidget):
 
         # Qualification badge + deal-breaker check
         breakers = check_deal_breakers(snap, self._profile) if self._profile else []
-        if snap.list_price:
+        if not can_buy(snap.status):
+            self.qualify_label.setVisible(False)  # sold or withdrawn: nothing to qualify for
+        elif snap.list_price:
             q = qualifies(
                 snap.list_price, snap.maintenance_fee or 0,
                 snap.taxes_annual or 0, fee_includes, cfg
