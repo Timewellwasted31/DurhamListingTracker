@@ -56,14 +56,18 @@ def compose_invite(invite: accesskeys.Invite, payload: str) -> EmailMessage:
     owner = accesskeys.owner_name()
     role = accesskeys.ROLE_LABELS[invite.role]
     steps = [
-        ("On your Android phone, download and install the Durham Listings app: ", APP_DOWNLOAD,
-         " Your phone may ask you to allow installing apps from your browser."),
-        ("Save the QR code picture attached to this email to your phone.", "", ""),
-        ("Open the app, tap Use a screenshot of the QR code, and pick the picture. (Reading this "
-         "on a computer? Tap Scan QR Code in the app and point your phone at the picture on the "
-         "screen instead.)", "", ""),
-        (f"Enter this email address ({invite.email}). The app emails you a 6-digit code: type "
-         "it in.", "", ""),
+        ("On your Android phone, open this link to download the Durham Listings app: ", APP_DOWNLOAD,
+         " When it has downloaded, tap it to install. If your phone says it can't install apps "
+         "from this source, tap Settings, turn on Allow from this source, go back and tap "
+         "Install. If Google Play Protect warns about an unknown app, tap More details, then "
+         "Install anyway. (The app isn't in the Play Store, which is why your phone asks.)"),
+        ("Save the QR code picture attached to this email to your phone: press and hold it, "
+         "then tap Download or Save.", "", ""),
+        (f"Open the app and tap Get started. When it asks for your email, use {invite.email}. "
+         "Then tap Use the QR code picture and pick the picture. (Reading this on a computer? "
+         "Tap Scan it from the screen instead, and point your phone at the picture.)", "", ""),
+        ("The app emails you a 6-digit code to confirm it's you: type it in, and you'll see "
+         "the listings.", "", ""),
     ]
     opening = (f"{owner} invited you to see the house listings they've found, in the Durham "
                f"Listings app ({role} access).")
@@ -82,18 +86,44 @@ def compose_invite(invite: accesskeys.Invite, payload: str) -> EmailMessage:
     return msg
 
 
-def send_invite(name: str, role: str, email: str, pair_data: dict) -> accesskeys.Invite:
-    """Make an invite and email it; raises MailError (nothing is kept then) or ValueError."""
+def make_invite(name: str, role: str, email: str,
+                pair_data: dict) -> tuple[accesskeys.Invite, EmailMessage]:
+    """A new invite and its email, not yet sent; raises MailError (nothing is kept then) or
+    ValueError. The computer's email account must be set up even when the invite goes out from a
+    phone: the code that confirms it is emailed from the computer."""
     if not addressmail.configured():
         raise addressmail.MailError("Set up your email first: Pair Mobile → Recovery email. "
                                     "Invites are sent from that account.")
+    invite_payload(pair_data, "", role)  # raises when there's no secure address
     invite, token = accesskeys.create_invite(name, role, email)
     try:
-        addressmail.send(compose_invite(invite, invite_payload(pair_data, token, role)))
+        return invite, compose_invite(invite, invite_payload(pair_data, token, role))
+    except Exception:
+        accesskeys.cancel_invite(invite.id)
+        raise
+
+
+def send_invite(name: str, role: str, email: str, pair_data: dict) -> accesskeys.Invite:
+    """Make an invite and email it from the computer's account; raises MailError (nothing is
+    kept then) or ValueError."""
+    invite, msg = make_invite(name, role, email, pair_data)
+    try:
+        addressmail.send(msg)
     except Exception:
         accesskeys.cancel_invite(invite.id)
         raise
     return invite
+
+
+def invite_for_phone(name: str, role: str, email: str, pair_data: dict) -> dict:
+    """Make an invite for a phone to send from its own email app: the email's words and its QR
+    code picture. Raises as make_invite does."""
+    import base64
+    invite, msg = make_invite(name, role, email, pair_data)
+    picture = next(msg.iter_attachments()).get_content()
+    return {"id": invite.id, "to": invite.email, "subject": str(msg["Subject"]),
+            "text": msg.get_body(("plain",)).get_content(),
+            "picture": base64.b64encode(picture).decode("ascii"), "filename": INVITE_PICTURE}
 
 
 def send_code(email: str, code: str) -> None:

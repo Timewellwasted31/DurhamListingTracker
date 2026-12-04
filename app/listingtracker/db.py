@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import logging
 from contextlib import contextmanager
@@ -1067,6 +1068,33 @@ def set_state(key: str, value: str) -> None:
     with _connect() as conn:
         conn.execute("INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)", (key, value))
         conn.commit()
+
+
+PASS_OVER_DAYS = 30  # a page that wasn't a home for sale is left alone this long
+
+
+def _passed_over_map() -> dict[str, str]:
+    try:
+        value = json.loads(get_state("passed_over") or "{}")
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def pass_over(url: str) -> None:
+    """Remembers a page that turned out not to be a home for sale (a rental, a lot), so searches
+    don't add it again for a while. A unit's page can come back for sale later, hence the limit."""
+    now = datetime.utcnow()
+    keep = {u: when for u, when in _passed_over_map().items()
+            if when >= (now - timedelta(days=PASS_OVER_DAYS)).isoformat()}
+    keep[normalize_url(url)] = now.isoformat()
+    set_state("passed_over", json.dumps(keep))
+
+
+def passed_over() -> set[str]:
+    """The pages passed over within the last PASS_OVER_DAYS days."""
+    since = (datetime.utcnow() - timedelta(days=PASS_OVER_DAYS)).isoformat()
+    return {u for u, when in _passed_over_map().items() if when >= since}
 
 
 def update_image_local_path(image_id: int, local_path: str) -> None:

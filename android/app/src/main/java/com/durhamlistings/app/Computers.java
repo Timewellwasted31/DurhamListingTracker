@@ -19,6 +19,7 @@ final class Computers {
     static final String KEY_LIST = "computers";
     static final String KEY_NAME = "server_name";
     static final String KEY_ROLE = "server_role";
+    static final String KEY_OPENED = "server_opened";  // when its listings were last opened (ms)
 
     private Computers() {}
 
@@ -50,6 +51,7 @@ final class Computers {
             c.put("id", idOf(fp, key));
             c.put("name", p.getString(KEY_NAME, ""));
             c.put("role", p.getString(KEY_ROLE, ""));
+            c.put("opened", p.getLong(KEY_OPENED, 0));
             c.put("server", p.getString(ServerLink.KEY_SERVER, ""));
             c.put("urls", new JSONArray(p.getString(ServerLink.KEY_URLS, "[]")));
             c.put("key", key);
@@ -102,7 +104,7 @@ final class Computers {
             try {
                 JSONObject row = new JSONObject();
                 row.put("id", c.optString("id"));
-                row.put("name", c.optString("name").isEmpty() ? hostOf(c.optString("server")) : c.optString("name"));
+                row.put("name", nameOf(c));
                 row.put("role", c.optString("role"));
                 row.put("active", c.optString("id").equals(activeId));
                 out.put(row);
@@ -141,7 +143,63 @@ final class Computers {
                 .putString(ServerLink.KEY_FP, c.optString("fp"))
                 .putString(KEY_NAME, c.optString("name"))
                 .putString(KEY_ROLE, c.optString("role"))
+                .putLong(KEY_OPENED, c.optLong("opened", 0))
                 .apply();
+    }
+
+    /** How many computers this phone is paired with. */
+    static int count(Context context) {
+        return all(context).length();
+    }
+
+    /** The computer in use was just opened. */
+    static void markOpened(Context context) {
+        prefs(context).edit().putLong(KEY_OPENED, System.currentTimeMillis()).apply();
+        all(context);
+    }
+
+    /** What a computer now calls its listings, and this phone's access there, as it just said. */
+    static synchronized void update(Context context, String id, String name, String role) {
+        if (id.equals(activeId(context))) {
+            SharedPreferences.Editor edit = prefs(context).edit();
+            if (!name.isEmpty()) edit.putString(KEY_NAME, name);
+            if (!role.isEmpty()) edit.putString(KEY_ROLE, role);
+            edit.apply();
+            all(context);
+            return;
+        }
+        JSONArray list = all(context);
+        try {
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject c = list.optJSONObject(i);
+                if (c == null || !c.optString("id").equals(id)) continue;
+                if (!name.isEmpty()) c.put("name", name);
+                if (!role.isEmpty()) c.put("role", role);
+            }
+        } catch (Exception ignored) {
+        }
+        prefs(context).edit().putString(KEY_LIST, list.toString()).apply();
+    }
+
+    /** Forget one computer, in use or not. */
+    static synchronized void forget(Context context, String id) {
+        if (id.equals(activeId(context))) {
+            forgetActive(context);
+            return;
+        }
+        JSONArray list = all(context);
+        JSONArray kept = new JSONArray();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject c = list.optJSONObject(i);
+            if (c != null && !c.optString("id").equals(id)) kept.put(c);
+        }
+        prefs(context).edit().putString(KEY_LIST, kept.toString()).apply();
+    }
+
+    /** A computer's display name: what it calls its listings, or its address. */
+    static String nameOf(JSONObject c) {
+        String name = c.optString("name");
+        return name.isEmpty() ? hostOf(c.optString("server")) : name;
     }
 
     /** Forget the computer in use. Returns true if another saved computer took its place. */

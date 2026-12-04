@@ -1870,6 +1870,9 @@ class MainWindow(QMainWindow):
         # Normalize all discovered URLs and deduplicate
         normalized = list(dict.fromkeys(normalize_url(u) for u in discovered_urls))
         existing_urls = {listing.url for listing in get_all_listings(active_only=False)}
+        # Pages lately found not to be homes for sale (rented units, lots) aren't loaded again
+        from listingtracker.db import passed_over
+        existing_urls |= passed_over()
         new_urls = [u for u in normalized if u not in existing_urls]
 
         new_listings = []

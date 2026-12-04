@@ -45,6 +45,10 @@ import java.util.concurrent.Executors;
 public class PairActivity extends AppCompatActivity {
 
     static final String EXTRA_CONNECTION_LOST = "connection_lost";
+    // Arrived from the first-run welcome (WelcomeActivity): this is its step 3
+    static final String EXTRA_ONBOARDING = "onboarding";
+    // Chosen on the landing page (ComputersActivity): open this one, don't ask again
+    static final String EXTRA_CHOSEN = "chosen";
 
     private enum Mode { QR, MANUAL, UNREACHABLE }
 
@@ -54,7 +58,7 @@ public class PairActivity extends AppCompatActivity {
     private MaterialButton btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode, btnNewAddress, btnScanPicture,
             btnAddressPicture;
     private TextInputLayout layoutApiKey;
-    private MaterialButton btnSwitchComputer;
+    private MaterialButton btnSwitchComputer, btnScanInvite, btnAskInvite, btnHelp;
     // Paired from a picture of the QR code: remind the user to delete it, since it holds the key
     private boolean fromPicture;
     private Mode mode = Mode.QR;
@@ -117,10 +121,22 @@ public class PairActivity extends AppCompatActivity {
             return;
         }
         if (paired && !getIntent().getBooleanExtra(EXTRA_CONNECTION_LOST, false)) {
+            if (!getIntent().getBooleanExtra(EXTRA_CHOSEN, false) && Computers.count(this) > 1) {
+                // Paired with several computers: which listings to open?
+                startActivity(new Intent(this, ComputersActivity.class));
+                finish();
+                return;
+            }
             verifyAndLaunch(savedUrls, savedKey, savedFp, null);
             return;
         }
 
+        if (!paired && !UserInfo.registered(this)) {
+            // First time: who they are first, then back here to connect
+            startActivity(new Intent(this, WelcomeActivity.class));
+            finish();
+            return;
+        }
         showPairScreen();
         showMode(paired ? Mode.UNREACHABLE : Mode.QR);
     }
@@ -223,6 +239,57 @@ public class PairActivity extends AppCompatActivity {
         });
         btnScanPicture.setOnClickListener(v -> pictureLauncher.launch("image/*"));
         btnAddressPicture.setOnClickListener(v -> pictureLauncher.launch("image/*"));
+
+        btnScanInvite = findViewById(R.id.btnScanInvite);
+        btnAskInvite = findViewById(R.id.btnAskInvite);
+        btnHelp = findViewById(R.id.btnHelp);
+        btnScanInvite.setOnClickListener(v -> startQrScan());
+        btnAskInvite.setOnClickListener(v -> askForInvite());
+        btnHelp.setOnClickListener(v -> showHelp());
+        findViewById(R.id.txtStep).setVisibility(
+                getIntent().getBooleanExtra(EXTRA_ONBOARDING, false) ? View.VISIBLE : View.GONE);
+        showInviteSteps();
+    }
+
+    /** The invite instructions, with the email address the invite should have gone to. */
+    private void showInviteSteps() {
+        TextView steps = findViewById(R.id.txtInviteSteps);
+        if (steps == null) return;
+        String email = UserInfo.email(this);
+        steps.setText(email.isEmpty() ? getString(R.string.connect_invited_steps)
+                : getString(R.string.connect_invited_steps) + "\n\n" + getString(R.string.connect_invited_for, email));
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showInviteSteps();  // after changing their email from Help
+    }
+
+    /** No invite yet: a message, to send however they like, asking to be invited at their email. */
+    private void askForInvite() {
+        String email = UserInfo.email(this);
+        String text = email.isEmpty() ? getString(R.string.ask_invite_text_no_email)
+                : getString(R.string.ask_invite_text, email);
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.ask_invite_subject))
+                .putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(send, getString(R.string.connect_ask_invite)));
+        } catch (android.content.ActivityNotFoundException e) {
+            showError(getString(R.string.ask_invite_none));
+        }
+    }
+
+    /** The longer instructions: where QR codes come from, and what to do when one doesn't work. */
+    private void showHelp() {
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.help_title)
+                .setMessage(R.string.help_body)
+                .setPositiveButton(android.R.string.ok, null)
+                .setNeutralButton(R.string.help_change_me, (d, w) ->
+                        startActivity(new Intent(this, WelcomeActivity.class).putExtra("about", true)))
+                .show();
     }
 
     private boolean isPaired() {
@@ -249,7 +316,7 @@ public class PairActivity extends AppCompatActivity {
     private void startQrScan() {
         ScanOptions options = new ScanOptions();
         options.setDesiredBarcodeFormats(ScanOptions.QR_CODE);
-        options.setPrompt("Point at the QR code on the desktop app");
+        options.setPrompt(getString(R.string.scan_prompt));
         options.setCameraId(0);
         options.setBeepEnabled(false);
         options.setBarcodeImageEnabled(false);
@@ -354,7 +421,7 @@ public class PairActivity extends AppCompatActivity {
                 inviteFp = fp;
                 inviteToken = invite;
                 inviteName = json.optString("name", "");
-                askInviteEmail("", null);
+                askInviteEmail(UserInfo.email(this), null);
                 return;
             }
             String plain = json.optString("url", "");
@@ -418,7 +485,7 @@ public class PairActivity extends AppCompatActivity {
 
     /** Has the computer email a code to `email`, if it's the invited address. */
     private void sendInviteCode(String email, boolean again) {
-        setBusy(btnScanQr, true);
+        setBusy(btnScanPicture, true);
         executor.execute(() -> {
             String problem = null;
             try {
@@ -432,7 +499,7 @@ public class PairActivity extends AppCompatActivity {
             final String error = problem;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                setBusy(btnScanQr, false);
+                setBusy(btnScanPicture, false);
                 if (error == null) {
                     inviteEmail = email;
                     askInviteCode(null);
@@ -463,7 +530,7 @@ public class PairActivity extends AppCompatActivity {
 
     /** The code from the email: the computer answers with this phone's own key. */
     private void finishInvite(String code) {
-        setBusy(btnScanQr, true);
+        setBusy(btnScanPicture, true);
         executor.execute(() -> {
             String key = null, problem = null;
             try {
@@ -478,13 +545,14 @@ public class PairActivity extends AppCompatActivity {
             final String newKey = key, error = problem;
             runOnUiThread(() -> {
                 if (isDestroyed()) return;
-                setBusy(btnScanQr, false);
+                setBusy(btnScanPicture, false);
                 if (error != null || newKey == null || newKey.isEmpty()) {
                     askInviteCode(error != null ? error : getString(R.string.invite_unreachable));
                     return;
                 }
                 inviteToken = "";
-                verifyAndLaunch(inviteUrls, newKey, inviteFp, btnScanQr);
+                UserInfo.confirmEmail(this, inviteEmail);  // the code reached it: it's theirs
+                verifyAndLaunch(inviteUrls, newKey, inviteFp, btnScanPicture);
             });
         });
     }
@@ -566,7 +634,7 @@ public class PairActivity extends AppCompatActivity {
                     if (!reached.name.isEmpty()) edit.putString(Computers.KEY_NAME, reached.name);
                     if (!reached.role.isEmpty()) edit.putString(Computers.KEY_ROLE, reached.role);
                     edit.apply();
-                    Computers.all(this);
+                    Computers.markOpened(this);
 
                     Intent intent = new Intent(this, WebViewActivity.class);
                     // From the email's link: replace the app's screens left from before
@@ -593,7 +661,7 @@ public class PairActivity extends AppCompatActivity {
 
     private void setBusy(MaterialButton trigger, boolean busy) {
         for (MaterialButton b : new MaterialButton[]{btnScanQr, btnConnect, btnRetry, btnForget, btnToggleMode,
-                btnNewAddress, btnScanPicture, btnAddressPicture}) {
+                btnNewAddress, btnScanPicture, btnAddressPicture, btnScanInvite, btnAskInvite, btnHelp}) {
             b.setEnabled(!busy);
         }
         if (busy) {
@@ -619,29 +687,10 @@ public class PairActivity extends AppCompatActivity {
         });
     }
 
-    /** The other computers this phone is paired with, to switch to one. */
+    /** The other computers this phone is paired with: the landing page, to open another. */
     private void chooseComputer() {
-        try {
-            JSONArray list = new JSONArray(Computers.forPage(this));
-            List<String> ids = new ArrayList<>();
-            List<String> names = new ArrayList<>();
-            for (int i = 0; i < list.length(); i++) {
-                JSONObject c = list.getJSONObject(i);
-                if (c.optBoolean("active")) continue;
-                ids.add(c.getString("id"));
-                names.add(c.optString("name"));
-            }
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.switch_computer)
-                    .setItems(names.toArray(new String[0]), (d, which) -> {
-                        if (Computers.activate(this, ids.get(which))) {
-                            startActivity(new Intent(this, PairActivity.class));
-                            finish();
-                        }
-                    })
-                    .show();
-        } catch (Exception ignored) {
-        }
+        startActivity(new Intent(this, ComputersActivity.class));
+        finish();
     }
 
     private void showError(String msg) {

@@ -6,7 +6,7 @@ import re
 import logging
 from typing import Optional
 
-from listingtracker.adapters.base import UNIT_PATTERN, SiteAdapter
+from listingtracker.adapters.base import UNIT_PATTERN, SiteAdapter, split_unit
 from listingtracker.models import Status
 
 logger = logging.getLogger(__name__)
@@ -27,24 +27,29 @@ class CondosAdapter(SiteAdapter):
         errors = []
         result = {}
 
-        result["address"] = self._extract(
-            html, errors, "address",
+        # The page's structured data opens with condos.ca's own office ("36 Distillery Lane,
+        # Unit 500", Toronto); the home's address is in its RealEstateListing block after it
+        start = html.find('"@type":"RealEstateListing"')
+        listing_part = html[start:] if start >= 0 else html
+        street = self._extract(
+            listing_part, errors, "address",
             r'"streetAddress"\s*:\s*"([^"]+)"',
             r'<h1[^>]*>([^<]*\d+[^<]*(?:St|Ave|Rd|Dr|Blvd|Crt|Cres)[^<]*)</h1>',
         )
-        result["unit"] = self._extract(
-            html, errors, None,
-            r'"unitNumber"\s*:\s*"([^"]+)"',
-            UNIT_PATTERN,
-        )
+        result["unit"], result["address"] = split_unit(street)  # "209 - 290 Liberty Street N"
+        if not result["unit"]:
+            m = re.search(r"/unit-([A-Za-z]{0,3}\d{1,5}[A-Za-z]?)-", url or "")
+            result["unit"] = m.group(1).upper() if m else self._extract(
+                listing_part, errors, None, r'"unitNumber"\s*:\s*"([^"]+)"', UNIT_PATTERN)
         result["building_name"] = self._extract(
             html, errors, None,
             r'<[^>]*class="[^"]*building.?name[^"]*"[^>]*>([^<]+)<',
         )
-        result["city"] = self._extract(
-            html, errors, "city",
-            r'"addressLocality"\s*:\s*"([^"]+)"',
-        )
+        # The town the link is filed under ("/clarington/...") is the one the app groups by;
+        # the page itself may name the community instead ("Bowmanville")
+        town = re.match(r"https?://(?:www\.)?condos\.ca/([a-z][a-z-]+)/", url or "")
+        result["city"] = (town.group(1).replace("-", " ").title() if town
+                          else self._extract(listing_part, errors, "city", r'"addressLocality"\s*:\s*"([^"]+)"'))
         result["neighbourhood"] = self._extract(html, errors, None, r'"neighborhood"\s*:\s*"([^"]+)"')
         result["mls_number"] = self._extract(
             html, errors, None,

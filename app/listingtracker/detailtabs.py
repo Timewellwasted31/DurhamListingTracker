@@ -143,12 +143,13 @@ def utilities(snap: Snapshot) -> list[tuple[str, str]]:
 
 def budget(snap: Snapshot) -> list[tuple[str, str]]:
     ppsf = price_per_sqft(snap.list_price, snap.sqft_min, snap.sqft_max) if snap.list_price else None
+    # Without a size there is no per-sqft figure, even when the fee is known
+    fpsf = fee_per_sqft(snap.maintenance_fee, snap.sqft_min, snap.sqft_max) if snap.maintenance_fee else None
     return [
         ("Maintenance Fees", f"${snap.maintenance_fee:,.0f}/mo" if snap.maintenance_fee else "—"),
         ("Taxes", f"${snap.taxes_annual:,.0f}/yr" if snap.taxes_annual else "—"),
         ("Cost Per Sqft", f"${ppsf:,.0f}" if ppsf else "—"),
-        ("Fee Per Sqft", f"${fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max):,.2f}"
-         if snap.maintenance_fee else "—"),
+        ("Fee Per Sqft", f"${fpsf:,.2f}" if fpsf is not None else "—"),
     ]
 
 

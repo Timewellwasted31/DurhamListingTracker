@@ -1,7 +1,13 @@
 package com.durhamlistings.app;
 
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.ContactsContract;
+import android.util.Base64;
+import android.widget.Toast;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -15,7 +21,11 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
@@ -24,6 +34,8 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -39,6 +51,11 @@ public class WebViewActivity extends AppCompatActivity {
     private String apiKey;
     private String certFp;
     private AppUpdater updater;
+    // Picks one email address from the phone's contacts, for an invite. The picker grants access
+    // to that one entry only: the app never asks to read the contacts.
+    private final ActivityResultLauncher<Intent> contactPicker =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), this::onContactPicked);
+
     // Scripts that put the computer's site sign-ins in place, by site origin
     private final Map<String, String> signInScripts = new HashMap<>();
     private final Map<String, ScriptHandler> signInHandlers = new HashMap<>();
@@ -173,7 +190,8 @@ public class WebViewActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 if (!fromServerPage()) return;
                 // PairActivity tries every saved address and keeps the first that answers
-                startActivity(new Intent(WebViewActivity.this, PairActivity.class));
+                startActivity(new Intent(WebViewActivity.this, PairActivity.class)
+                        .putExtra(PairActivity.EXTRA_CHOSEN, true));
                 finish();
             });
         }
@@ -193,9 +211,20 @@ public class WebViewActivity extends AppCompatActivity {
                 if (Computers.activate(WebViewActivity.this, id)) {
                     // PairActivity reaches it at whichever of its addresses answers
                     startActivity(new Intent(WebViewActivity.this, PairActivity.class)
+                            .putExtra(PairActivity.EXTRA_CHOSEN, true)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
                     finish();
                 }
+            });
+        }
+
+        /** The landing page listing every paired computer, to open another's listings. */
+        @JavascriptInterface
+        public void showComputers() {
+            runOnUiThread(() -> {
+                if (!fromServerPage()) return;
+                startActivity(new Intent(WebViewActivity.this, ComputersActivity.class));
+                finish();
             });
         }
 
@@ -206,6 +235,51 @@ public class WebViewActivity extends AppCompatActivity {
                 if (!fromServerPage()) return;
                 startActivity(new Intent(WebViewActivity.this, PairActivity.class)
                         .putExtra(PairActivity.EXTRA_ADD_COMPUTER, true));
+            });
+        }
+
+        /** Pick someone's email address from the phone's contacts; the page gets it through
+         *  onContactPicked({name, email}). */
+        @JavascriptInterface
+        public void pickContactEmail() {
+            runOnUiThread(() -> {
+                if (!fromServerPage()) return;
+                try {
+                    contactPicker.launch(new Intent(Intent.ACTION_PICK,
+                            ContactsContract.CommonDataKinds.Email.CONTENT_URI));
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(WebViewActivity.this, R.string.no_contacts_app, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        /** Send an invite from the phone's own email app: {to, subject, text, picture (base64
+         *  PNG), filename}, as the computer made it. The person sending it still picks Send. */
+        @JavascriptInterface
+        public void sendInviteEmail(String json) {
+            runOnUiThread(() -> {
+                if (!fromServerPage()) return;
+                try {
+                    openEmailApp(new JSONObject(json));
+                } catch (Exception e) {
+                    Toast.makeText(WebViewActivity.this, R.string.invite_email_failed, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        /** The name and email given when the app was first opened (UserInfo), for Help. */
+        @JavascriptInterface
+        public String user() {
+            if (!pageUrl.startsWith(serverUrl + "/")) return "{}";
+            return UserInfo.forPage(WebViewActivity.this);
+        }
+
+        @JavascriptInterface
+        public void editUser() {
+            runOnUiThread(() -> {
+                if (fromServerPage()) {
+                    startActivity(new Intent(WebViewActivity.this, WelcomeActivity.class).putExtra("about", true));
+                }
             });
         }
 
@@ -300,6 +374,55 @@ public class WebViewActivity extends AppCompatActivity {
     }
 
     /** The bridge is only honoured while the paired server's own page is showing. */
+    private void onContactPicked(ActivityResult result) {
+        Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != RESULT_OK || uri == null) return;
+        String[] columns = {ContactsContract.CommonDataKinds.Email.ADDRESS,
+                ContactsContract.Contacts.DISPLAY_NAME_PRIMARY};
+        try (Cursor c = getContentResolver().query(uri, columns, null, null, null)) {
+            if (c == null || !c.moveToFirst()) return;
+            JSONObject picked = new JSONObject();
+            picked.put("email", c.getString(0) == null ? "" : c.getString(0));
+            picked.put("name", c.getString(1) == null ? "" : c.getString(1));
+            if (fromServerPage()) {
+                webView.evaluateJavascript("window.onContactPicked && onContactPicked(" + picked + ")", null);
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.no_contacts_app, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void openEmailApp(JSONObject mail) throws Exception {
+        String filename = new File(mail.optString("filename", "invite.png")).getName();
+        if (!filename.endsWith(".png")) filename = "invite.png";
+        File dir = new File(getCacheDir(), "invites");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new Exception("no cache folder");
+        File[] old = dir.listFiles();
+        for (int i = 0; old != null && i < old.length; i++) old[i].delete();  // only the latest
+        File picture = new File(dir, filename);
+        try (FileOutputStream out = new FileOutputStream(picture)) {
+            out.write(Base64.decode(mail.getString("picture"), Base64.DEFAULT));
+        }
+        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".files", picture);
+
+        Intent send = new Intent(Intent.ACTION_SEND)
+                .setType("image/png")
+                .putExtra(Intent.EXTRA_EMAIL, new String[]{mail.getString("to")})
+                .putExtra(Intent.EXTRA_SUBJECT, mail.optString("subject"))
+                .putExtra(Intent.EXTRA_TEXT, mail.optString("text"))
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        send.setClipData(ClipData.newRawUri("", uri));
+        // Email apps only, when the phone's email app supports it; otherwise any app that sends
+        Intent emailOnly = new Intent(send);
+        emailOnly.setSelector(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")));
+        try {
+            startActivity(emailOnly);
+        } catch (ActivityNotFoundException e) {
+            startActivity(Intent.createChooser(send, getString(R.string.invite_send_with)));
+        }
+    }
+
     private boolean fromServerPage() {
         String current = webView.getUrl();
         return current != null && current.startsWith(serverUrl + "/");
@@ -315,6 +438,12 @@ public class WebViewActivity extends AppCompatActivity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK && webView.canGoBack()) {
             webView.goBack();
+            return true;
+        }
+        // Paired with several computers: Back from the listings goes to the list of them
+        if (keyCode == KeyEvent.KEYCODE_BACK && Computers.count(this) > 1) {
+            startActivity(new Intent(this, ComputersActivity.class));
+            finish();
             return true;
         }
         return super.onKeyDown(keyCode, event);

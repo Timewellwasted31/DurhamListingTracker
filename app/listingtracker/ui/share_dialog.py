@@ -159,6 +159,11 @@ class ShareDialog(QDialog):
         layout.addWidget(close_btn, alignment=Qt.AlignRight)
 
         self._fill_list()
+        from listingtracker import addressmail
+        if not addressmail.configured():
+            # Said up front: an invite, and the code that confirms it, come from that account
+            self._say("To email invites, first set up your email: Recovery email, in the Pair "
+                      "Mobile window. Until then, use Make their QR code.", MUTED)
         self._fit()
 
     @staticmethod

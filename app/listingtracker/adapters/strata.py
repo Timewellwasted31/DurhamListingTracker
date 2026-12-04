@@ -92,7 +92,9 @@ class StrataAdapter(SiteAdapter):
             result["beds"] = self._beds_from_dom(html)
             result["baths"] = self._baths_from_dom(html)
             result["mls_number"] = self._mls_from_html(html)
-            result["status"] = self._status_fallback(html, errors)
+            own_state = re.search(r'"propertyListingState"\s*:\s*"([A-Z_]+)"', self._own_listing(rsc))
+            result["status"] = (self._map_status(own_state.group(1)) if own_state
+                                else self._status_fallback(html, errors))
 
         # Address: prefer RSC, then JSON-LD building block, then og tags
         if not result.get("address"):
@@ -161,7 +163,7 @@ class StrataAdapter(SiteAdapter):
             result["unit"] = m.group(1).upper() if m else None
 
         # Detect rental listings via HTML-level signals
-        if self._is_rental_page(html):
+        if self._is_rental_page(html, rsc):
             result["is_rental"] = True
 
         # Detect power of sale / distressed sale
@@ -201,7 +203,19 @@ class StrataAdapter(SiteAdapter):
         return list(sales.values())
 
     @staticmethod
-    def _is_rental_page(html: str) -> bool:
+    def _own_listing(rsc: str) -> str:
+        """The start of the page's own listing object (the unit the page is about), or "" when the
+        page carries none. Other units' listings on the page come after it."""
+        i = rsc.find('"staticProps":{"listing":')
+        return rsc[i:i + 30000] if i >= 0 else ""
+
+    @classmethod
+    def _is_rental_page(cls, html: str, rsc: str = "") -> bool:
+        # A unit that was rented out keeps its lease as the page's listing: marked SOLD, with the
+        # monthly rent as its price, and "ownershipPreference":"RENT" (a sale says "BUY")
+        own = re.search(r'"ownershipPreference"\s*:\s*"(\w+)"', cls._own_listing(rsc))
+        if own:
+            return own.group(1).upper() == "RENT"
         head = html[:8000].lower()
         if re.search(r'for\s+rent', head):
             return True
@@ -547,6 +561,10 @@ class StrataAdapter(SiteAdapter):
             if price and price > 50000:
                 return price
         for m in re.finditer(r'\$([\d,]{6,})', html):
+            # Not the area's household incomes ("$125,000+", "$90,000 - $125,000")
+            if (html[m.end():m.end() + 1] == "+" or re.match(r"\s*-\s*\$", html[m.end():m.end() + 6])
+                    or "Income" in html[max(0, m.start() - 400):m.start()]):
+                continue
             price = self._safe_price(m.group(1))
             if price and price > 50000:
                 return price

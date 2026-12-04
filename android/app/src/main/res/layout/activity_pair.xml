@@ -22,7 +22,8 @@
             android:layout_height="0dp"
             android:layout_weight="1" />
 
-        <!-- QR pairing: the main way in -->
+        <!-- Connecting with a QR code: from an invite, or from your own computer. Step 3 of the
+             first-run (WelcomeActivity), and the screen for adding another computer. -->
         <LinearLayout
             android:id="@+id/groupQr"
             android:layout_width="match_parent"
@@ -30,59 +31,149 @@
             android:orientation="vertical"
             android:gravity="center_horizontal">
 
+            <TextView
+                android:id="@+id/txtStep"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/welcome_step3"
+                android:textSize="13sp"
+                android:textColor="@color/text_secondary"
+                android:layout_marginBottom="12dp"
+                android:visibility="gone" />
+
             <ImageView
-                android:layout_width="96dp"
-                android:layout_height="96dp"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
                 android:src="@mipmap/ic_launcher"
-                android:layout_marginBottom="16dp"
+                android:layout_marginBottom="12dp"
                 android:contentDescription="@string/app_name" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/pair_title"
-                android:textSize="28sp"
+                android:text="@string/connect_title"
+                android:textSize="24sp"
                 android:textStyle="bold"
                 android:textColor="@color/accent"
-                android:layout_marginBottom="8dp" />
+                android:layout_marginBottom="6dp" />
 
             <TextView
+                android:id="@+id/txtConnectIntro"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/pair_subtitle"
-                android:textSize="15sp"
+                android:text="@string/connect_intro"
+                android:textSize="14sp"
                 android:textColor="@color/text_secondary"
-                android:layout_marginBottom="40dp" />
+                android:gravity="center"
+                android:layout_marginBottom="20dp" />
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnScanQr"
+            <!-- Someone shared their listings -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="72dp"
-                android:text="@string/scan_qr"
-                android:textSize="18sp"
-                android:textAllCaps="false"
-                app:cornerRadius="12dp"
-                app:backgroundTint="@color/accent" />
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@color/bg_card"
+                android:padding="16dp"
+                android:layout_marginBottom="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/connect_invited_title"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary"
+                    android:layout_marginBottom="8dp" />
+
+                <TextView
+                    android:id="@+id/txtInviteSteps"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/connect_invited_steps"
+                    android:textSize="14sp"
+                    android:textColor="@color/text_secondary"
+                    android:lineSpacingExtra="3dp"
+                    android:layout_marginBottom="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScanPicture"
+                    android:layout_width="match_parent"
+                    android:layout_height="60dp"
+                    android:text="@string/scan_picture"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    app:cornerRadius="12dp"
+                    app:backgroundTint="@color/accent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScanInvite"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:text="@string/connect_scan_screen"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent"
+                    style="@style/Widget.MaterialComponents.Button.TextButton" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAskInvite"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:text="@string/connect_ask_invite"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent"
+                    style="@style/Widget.MaterialComponents.Button.TextButton" />
+            </LinearLayout>
+
+            <!-- Your own computer -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="@color/bg_card"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/connect_own_title"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/text_primary"
+                    android:layout_marginBottom="8dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/qr_steps"
+                    android:textSize="14sp"
+                    android:textColor="@color/text_secondary"
+                    android:lineSpacingExtra="3dp"
+                    android:layout_marginBottom="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnScanQr"
+                    android:layout_width="match_parent"
+                    android:layout_height="60dp"
+                    android:text="@string/scan_qr"
+                    android:textSize="16sp"
+                    android:textAllCaps="false"
+                    android:textColor="@color/accent"
+                    app:cornerRadius="12dp"
+                    app:strokeColor="@color/accent"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton" />
+            </LinearLayout>
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnScanPicture"
+                android:id="@+id/btnHelp"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/scan_picture"
+                android:layout_marginTop="8dp"
+                android:text="@string/connect_help"
                 android:textAllCaps="false"
                 android:textColor="@color/accent"
                 style="@style/Widget.MaterialComponents.Button.TextButton" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:text="@string/qr_steps"
-                android:textSize="13sp"
-                android:textColor="@color/text_secondary"
-                android:gravity="center"
-                android:lineSpacingExtra="2dp" />
         </LinearLayout>
 
         <!-- Manual entry -->

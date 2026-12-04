@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import logging
 import random
+import re
 import threading
 import time
 from datetime import date, datetime
@@ -17,6 +18,7 @@ from listingtracker.models import Listing, Snapshot, Status
 from listingtracker.db import (
     add_snapshot,
     delete_listing,
+    pass_over,
     listings_with_mls,
     replaceable,
     site_rank,
@@ -116,6 +118,14 @@ def get_adapter_for_url(url: str) -> Optional[SiteAdapter]:
         if cls.matches(url):
             return cls()
     return None
+
+
+_NOT_A_HOME = re.compile(r"\b(?:land|lots?|vacant|farm|parking|locker)\b", re.IGNORECASE)
+
+
+def not_a_home(property_type: Optional[str]) -> bool:
+    """A lot, vacant land, a parking space or a locker sold on its own: not somewhere to live."""
+    return bool(property_type and _NOT_A_HOME.search(property_type))
 
 
 def _check_robots(url: str, reader: Optional[Reader] = None) -> bool:
@@ -226,9 +236,12 @@ def fetch_listing(
 
         parsed = clean_parsed(adapter.parse(html, url=listing.url))
 
-        if parsed.get("is_rental"):
-            logger.info("Skipping rental listing: %s", listing.url)
+        not_for_sale = ("a rental" if parsed.get("is_rental")
+                        else "not a home" if not_a_home(parsed.get("property_type")) else None)
+        if not_for_sale:
+            logger.info("Skipping %s, %s (%s)", listing.url, not_for_sale, parsed.get("property_type"))
             delete_listing(listing.id)
+            pass_over(listing.url)  # and searches leave it alone for a while
             return None, []
 
         # A home also on other sites: one copy is kept, so the same unit doesn't appear once per

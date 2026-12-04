@@ -144,6 +144,26 @@ final class ServerLink {
         }
     }
 
+    /** Whether a saved computer answers its key now, at any of its addresses, and what it says
+     *  (key-check: its name and this phone's access), or null. Quiet: no connection problems
+     *  are recorded, since nothing was being opened. */
+    static JSONObject ping(List<String> urls, String apiKey, String fingerprint) {
+        for (String url : urls) {
+            HttpURLConnection conn = null;
+            try {
+                conn = get(url + "/api/key-check", apiKey, fingerprint);
+                conn.setConnectTimeout(4000);
+                conn.setReadTimeout(5000);
+                if (conn.getResponseCode() == 200) return readJson(conn);
+            } catch (Exception ignored) {
+                // try its next address
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
     /** A GET to the paired server, authorized with the API key. */
     static HttpURLConnection get(String url, String apiKey, String fingerprint) throws Exception {
         HttpURLConnection conn = open(url, fingerprint);

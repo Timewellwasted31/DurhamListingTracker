@@ -901,12 +901,14 @@ def android_apk(_=Depends(verify_api_key)):
 
 
 @app.get("/api/key-check")
-def key_check(role: str = Depends(verify_api_key)):
+def key_check(request: Request, role: str = Depends(verify_api_key)):
     """Confirms the key, tells a paired device where the server can currently be reached, and
-    what its key may do (the page hides what it can't) and what to call these listings."""
+    what its key may do (the page hides what it can't), what to call these listings, and whose
+    they are (the welcome a shared phone gets)."""
     from listingtracker import accesskeys
     return {"ok": True, "urls": _remote.urls() if _remote else [], "role": role,
-            "name": accesskeys.label()}
+            "name": accesskeys.label(), "owner": accesskeys.owner_name(),
+            "shared": getattr(request.state, "who", accesskeys.OWNER_ID) != accesskeys.OWNER_ID}
 
 
 @app.get("/api/pair-info")
@@ -926,6 +928,83 @@ def pair_info(request: Request):
             remote={"status": _remote.status, "message": _remote.message},
         )
     return info
+
+
+# ---------------------------------------------------------------------------
+# Sharing from an Admin's phone: who the listings are shared with, and new invites, as the
+# desktop's Share window does it. The invite goes out by email from the computer's account, or
+# from the phone's own email app (the phone gets the email's words and QR code picture).
+# ---------------------------------------------------------------------------
+
+def _secure_pair_data() -> dict:
+    return {"urls": _remote.urls() if _remote else [], "fp": _remote.fingerprint if _remote else ""}
+
+
+def _sharing_view(request: Request) -> dict:
+    from listingtracker import accesskeys, addressmail
+    me = _who(request)[1]
+    pair = _secure_pair_data()
+    return {
+        "shares": [{"id": s.id, "name": s.name, "role": s.role, "email": s.email,
+                    "last_used": s.last_used, "me": s.id == me} for s in accesskeys.shares()],
+        "invites": [{"id": i.id, "name": i.name, "role": i.role, "email": i.email,
+                     "expires": i.expires} for i in accesskeys.invites()],
+        "roles": [{"role": r, "label": accesskeys.ROLE_LABELS[r], "help": accesskeys.ROLE_HELP[r]}
+                  for r in accesskeys.ROLES],
+        "can_email": addressmail.configured(),
+        "secure": bool(pair["urls"] and pair["fp"]),
+    }
+
+
+@app.get("/api/sharing")
+def get_sharing(request: Request, _=Depends(require("admin"))):
+    return _sharing_view(request)
+
+
+@app.post("/api/sharing/invites")
+async def create_sharing_invite(request: Request, _=Depends(require("admin"))):
+    """A new invite: emailed from the computer ("via": "computer"), or handed to this phone to
+    send from its own email app ("via": "phone")."""
+    from starlette.concurrency import run_in_threadpool
+    from listingtracker import accesskeys, addressmail, invitemail
+    body = await _json_body(request)
+    name, email, role, via = (body.get(k) for k in ("name", "email", "role", "via"))
+    if (not isinstance(name, str) or not 0 < len(name.strip()) <= 40 or not isinstance(email, str)
+            or len(email) > 320 or role not in accesskeys.ROLES or via not in ("computer", "phone")):
+        raise HTTPException(status_code=400, detail="Enter their name, email and level of access")
+    if not accesskeys.valid_email(accesskeys.normal_email(email)):
+        raise HTTPException(status_code=400, detail="That isn't an email address")
+    make = invitemail.send_invite if via == "computer" else invitemail.invite_for_phone
+    try:
+        made = await run_in_threadpool(make, name.strip(), role, email, _secure_pair_data())
+    except addressmail.MailError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    logger.info("A phone made a %s invite, sent from the %s", role, via)
+    out = _sharing_view(request)
+    if via == "phone":
+        out["email"] = made
+    return out
+
+
+@app.delete("/api/sharing/invites/{invite_id}")
+def cancel_sharing_invite(invite_id: str, request: Request, _=Depends(require("admin"))):
+    from listingtracker import accesskeys
+    accesskeys.cancel_invite(invite_id)
+    return _sharing_view(request)
+
+
+@app.delete("/api/sharing/shares/{share_id}")
+def remove_sharing(share_id: str, request: Request, _=Depends(require("admin"))):
+    """Stops a shared phone's access. Not this phone's own: that would lock it out mid-tap."""
+    from listingtracker import accesskeys
+    if share_id == _who(request)[1]:
+        raise HTTPException(status_code=409, detail="This phone can't remove its own access")
+    if not accesskeys.remove(share_id):
+        raise HTTPException(status_code=404, detail="Already removed")
+    logger.info("A phone removed a shared phone's access")
+    return _sharing_view(request)
 
 
 # ---------------------------------------------------------------------------

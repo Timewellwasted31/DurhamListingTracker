@@ -76,22 +76,21 @@ body {
 }
 .icon-btn.active { color: var(--gold); border-color: var(--gold); }
 
-/* Connection menu */
+/* The menu: a page of its own, with a page per area (tasks, profile, sharing, computers...) */
 .header-top { position: relative; }
-.conn-menu {
-  display: none;
-  position: absolute;
-  top: calc(100% - 4px);
-  right: 0;
-  z-index: 200;
-  min-width: 220px;
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
-  overflow: hidden;
-}
-.conn-menu.open { display: block; }
+.menu-conn { color: var(--text2); font-size: 13px; margin: 2px 2px 14px; line-height: 1.4; }
+.menu-row { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 14px; margin-bottom: 10px; color: var(--text); font-size: 15px; font-family: inherit; }
+.menu-row .ico { font-size: 20px; width: 28px; text-align: center; flex: none; }
+.menu-row .txt { flex: 1; min-width: 0; }
+.menu-row .sub { color: var(--text2); font-size: 12.5px; margin-top: 3px; line-height: 1.35; }
+.menu-row .chev { color: var(--text2); font-size: 22px; flex: none; }
+.menu-row.on { border-color: var(--accent2); }
+.menu-row.danger { color: var(--red); }
+.menu-row:disabled { opacity: .55; }
+.menu-head { font-size: 12px; color: var(--text2); text-transform: uppercase; letter-spacing: .5px;
+  margin: 16px 2px 8px; }
 /* What a shared phone's key can't do (see /api/key-check): hidden rather than failing */
 body[data-role="viewer"] .card-fav, body[data-role="viewer"] #detailFavBtn,
 body[data-role="viewer"] .comp-scan-btn, body[data-role="viewer"] .job-btn,
@@ -130,29 +129,37 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .rate-opt .name { font-weight: 700; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
 .rate-opt .nums { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .rate-opt .sub { color: var(--text2); margin-top: 4px; }
+/* Sharing (Admins): invite someone, and who the listings are shared with */
+.share-field { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.profile-group h3 + .share-field { border-top: none; }
+.share-field input[type=text], .share-field input[type=email] { width: 100%; box-sizing: border-box;
+  background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px; font-size: 15px; }
+.share-field .with-btn { display: flex; gap: 8px; }
+.share-field .with-btn input { flex: 1; }
+.share-roles { display: flex; gap: 8px; }
+.share-roles label { flex: 1; text-align: center; padding: 8px 0; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--surface2); }
+.share-roles input { display: none; }
+.share-roles label.on { border-color: var(--accent2); background: #2a2a5a; font-weight: 700; }
+.share-person { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.profile-group h3 + .share-person { border-top: none; }
+.share-person .who { min-width: 0; overflow-wrap: anywhere; }
+.share-person .sub { color: var(--text2); font-size: 12px; margin-top: 2px; }
+.share-send { display: grid; gap: 8px; margin: 12px 0 4px; }
+.profile-save.alt { background: var(--surface2); border: 1px solid var(--accent2); }
+/* Welcome card (once per computer) and Help */
+.welcome-card { margin: 10px 12px 0; padding: 14px 16px; border-radius: var(--radius); background: #16324a;
+  border: 1px solid #81d4fa; font-size: 14px; line-height: 1.45; }
+.welcome-card h3 { margin: 0 0 6px; font-size: 16px; color: #fff; }
+.welcome-card ul { margin: 6px 0 10px 18px; padding: 0; }
+.help-text { font-size: 14px; line-height: 1.5; color: var(--text); }
+.help-text p { margin: 6px 0; }
+.help-text ol, .help-text ul { margin: 6px 0 6px 18px; padding: 0; }
+.help-text li { margin: 3px 0; }
 .rate-tag { font-size: 11px; font-weight: 700; color: #a5d6a7; border: 1px solid #4caf50; border-radius: 6px;
   padding: 1px 6px; }
-.conn-menu .conn-info {
-  padding: 10px 14px;
-  font-size: 12px;
-  color: var(--text2);
-  border-bottom: 1px solid var(--border);
-  word-break: break-all;
-}
-.conn-menu button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: none;
-  border: none;
-  color: var(--text);
-  padding: 13px 14px;
-  font-size: 14px;
-  cursor: pointer;
-}
-.conn-menu button.danger { color: var(--red); }
-.conn-menu button[hidden] { display: none; }
-
 /* Filter chips */
 .filters {
   display: flex;
@@ -599,10 +606,6 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .job-progress div { height: 100%; background: var(--accent); transition: width .3s; }
 .job-progress.indeterminate div { width: 30% !important; animation: slide 1.2s ease-in-out infinite; }
 @keyframes slide { from { margin-left: -30%; } to { margin-left: 100%; } }
-.conn-menu .menu-label {
-  padding: 8px 14px 4px; font-size: 11px; color: var(--text2);
-  text-transform: uppercase; letter-spacing: .5px; border-top: 1px solid var(--border);
-}
 
 /* Pull to refresh indicator */
 .pull-indicator {
@@ -730,26 +733,6 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
         <button class="icon-btn" onclick="refreshListings()" title="Refresh">&#x21bb;</button>
         <button class="icon-btn" id="connMenuBtn" onclick="toggleConnMenu(event)" title="Menu">&#8942;</button>
       </div>
-      <div class="conn-menu" id="connMenu">
-        <div class="conn-info" id="connInfo"></div>
-        <button class="job-btn" onclick="startJob('recheck')">Recheck all listings</button>
-        <button class="job-btn" onclick="startJob('search')">Search for new listings</button>
-        <button class="job-btn" onclick="startJob('sales')">Read building sales</button>
-        <div class="no-viewer">
-          <div class="menu-label">Buyer profile</div>
-          <button onclick="openProfile()">Finances, mortgage rates &amp; needs</button>
-          <div class="admin-only" id="profileList"><button disabled>Loading...</button></div>
-        </div>
-        <div id="computersBox" hidden>
-          <div class="menu-label">Computers</div>
-          <div id="computerList"></div>
-          <button onclick="event.stopPropagation(); AndroidApp.addComputer()">+ Add a computer (scan its QR code)</button>
-        </div>
-        <div class="menu-label">Connection</div>
-        <button onclick="reconnect()">Reconnect</button>
-        <button id="updateBtn" onclick="AndroidApp.checkForUpdate()" hidden>Check for app update</button>
-        <button class="danger" onclick="disconnect()">Disconnect</button>
-      </div>
     </div>
     <div class="filters" id="cityFilters"></div>
     <div class="filters secondary" id="qualFilters"></div>
@@ -763,6 +746,15 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
   </div>
 </div>
 
+<!-- The menu: everything that isn't sorting or filtering the listings, a page per area -->
+<div class="detail-overlay" id="menuOverlay">
+  <div class="detail-header">
+    <button class="back-btn" onclick="history.back()">&#8592;</button>
+    <div class="detail-title" id="menuTitle">Menu</div>
+  </div>
+  <div class="profile-body" id="menuBody"></div>
+</div>
+
 <!-- Buyer profile: finances and needs (Peers see them, Admins change them) -->
 <div class="detail-overlay" id="profileOverlay">
   <div class="detail-header">
@@ -770,6 +762,24 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
     <div class="detail-title" id="profileTitle">Buyer profile</div>
   </div>
   <div class="profile-body" id="profileBody"></div>
+</div>
+
+<!-- Sharing (Admins): invite someone by email, see and remove who has access -->
+<div class="detail-overlay" id="shareOverlay">
+  <div class="detail-header">
+    <button class="back-btn" onclick="history.back()">&#8592;</button>
+    <div class="detail-title">Sharing</div>
+  </div>
+  <div class="profile-body" id="shareBody"></div>
+</div>
+
+<!-- Help: what this phone's access means, connecting, inviting, away from home -->
+<div class="detail-overlay" id="helpOverlay">
+  <div class="detail-header">
+    <button class="back-btn" onclick="history.back()">&#8592;</button>
+    <div class="detail-title">Help</div>
+  </div>
+  <div class="profile-body" id="helpBody"></div>
 </div>
 
 <!-- Detail Overlay -->
@@ -824,7 +834,8 @@ function clearCredentials() {
 
 // ------ API calls ------
 class ApiError extends Error {
-  constructor(status) { super(`HTTP ${status}`); this.status = status; }
+  // detail: the computer's own explanation, when it gave one
+  constructor(status, detail = '') { super(`HTTP ${status}`); this.status = status; this.detail = detail; }
 }
 
 // GETs are retried on network errors and server errors; a refused key is not retried.
@@ -833,7 +844,7 @@ async function apiFetch(path, opts = {}) {
   const attempts = method === 'GET' ? RETRIES + 1 : 1;
   for (let attempt = 1; ; attempt++) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), API_TIMEOUT);
+    const timer = setTimeout(() => controller.abort(), opts.timeout || API_TIMEOUT);
     const requestId = newId();
     const started = Date.now();
     try {
@@ -842,7 +853,11 @@ async function apiFetch(path, opts = {}) {
         signal: controller.signal,
         headers: { ...(opts.headers || {}), 'X-API-Key': apiKey, 'X-Request-Id': requestId, ...phoneHeaders() },
       });
-      if (!resp.ok) throw new ApiError(resp.status);
+      if (!resp.ok) {
+        let detail = '';
+        try { const d = (await resp.json()).detail; if (typeof d === 'string') detail = d; } catch(_) {}
+        throw new ApiError(resp.status, detail);
+      }
       const data = await resp.json();
       sendProblems();  // this request got through, so the saved ones can too
       return data;
@@ -963,15 +978,103 @@ async function connect() {
 // ------ What this phone may do ------
 // A phone paired with a shared QR code has its own key, with Viewer, Peer or Admin access.
 // Until the computer says (or if it's too old to), everything shows; the computer still checks.
-let accessRole = '', accessName = '';
+let accessRole = '', accessName = '', accessOwner = '', accessShared = false;
 const ROLE_LABELS = { viewer: 'Viewer', peer: 'Peer', admin: 'Admin' };
 async function loadAccess() {
   try {
     const info = await apiFetch('/api/key-check');
     accessRole = info.role || '';
     accessName = info.name || '';
+    accessOwner = info.owner || '';
+    accessShared = !!info.shared;
     if (accessRole) document.body.dataset.role = accessRole;
+    showWelcome();
   } catch(e) {}
+}
+
+// ------ Welcome and Help ------
+// What each level of access means, in the words a newcomer needs
+const ROLE_ABOUT = {
+  viewer: ['See every listing, its photos, price history and nearby sales',
+           'Read the comments and suggested offers',
+           'Their finances, notes and where they live stay private: budgets, monthly costs and the Offer tab don\'t show'],
+  peer: ['See every listing, with monthly costs and whether it fits the budget',
+         'Comment, suggest offers and star favourites',
+         'Run Recheck and Search on their computer'],
+  admin: ['Everything: listings, costs, comments and offers',
+          'Change the buyer profile, budget and mortgage rates',
+          'Invite other people (menu, Sharing)'],
+};
+const appUser = () => {
+  try { return typeof AndroidApp !== 'undefined' && typeof AndroidApp.user === 'function' ? JSON.parse(AndroidApp.user() || '{}') : {}; }
+  catch(e) { return {}; }
+};
+const roleList = role => '<ul>' + (ROLE_ABOUT[role] || []).map(t => `<li>${escHtml(t)}</li>`).join('') + '</ul>';
+
+// Once per computer and level of access, on a phone someone shared their listings with
+function showWelcome() {
+  if (!accessShared || !ROLE_ABOUT[accessRole]) return;
+  const seen = 'welcomed:' + accessName + ':' + accessRole;
+  try { if (localStorage.getItem(seen)) return; } catch(e) { return; }
+  const me = appUser();
+  const card = document.createElement('div');
+  card.className = 'welcome-card';
+  card.id = 'welcomeCard';
+  card.innerHTML = `<h3>Welcome${me.name ? ', ' + escHtml(me.name.split(' ')[0]) : ''}!</h3>
+    You're seeing ${escHtml(accessOwner || 'their')}${accessOwner ? '&rsquo;s' : ''} listings with
+    <b>${escHtml(ROLE_LABELS[accessRole])}</b> access. You can:${roleList(accessRole)}
+    New listings and price changes show up here as their computer finds them. Pull down to refresh.
+    <div class="mini-btns" style="margin-top:10px"><button class="mini-btn go" onclick="closeWelcome()">Got it</button>
+    <button class="mini-btn" onclick="closeWelcome(); openHelp()">How the app works</button></div>`;
+  $('listingsContainer').before(card);
+}
+function closeWelcome() {
+  try { localStorage.setItem('welcomed:' + accessName + ':' + accessRole, '1'); } catch(e) {}
+  const card = $('welcomeCard');
+  if (card) card.remove();
+}
+
+function openHelp() {
+  const overlay = $('helpOverlay');
+  if (!overlay.classList.contains('open')) history.pushState({ help: true }, '');
+  overlay.classList.add('open');
+  const me = appUser();
+  const role = accessRole || 'admin';
+  const whose = accessShared ? `${escHtml(accessOwner)}&rsquo;s listings` : 'your own listings';
+  const section = (title, body) => `<div class="profile-group"><h3>${title}</h3><div class="help-text">${body}</div></div>`;
+  let html = section('This phone',
+    `<p>You're seeing ${whose}${accessName && accessName !== accessOwner + "'s listings" ? ` (&ldquo;${escHtml(accessName)}&rdquo;)` : ''} with <b>${escHtml(ROLE_LABELS[role])}</b> access:</p>${roleList(role)}`
+    + (typeof AndroidApp !== 'undefined' && typeof AndroidApp.editUser === 'function'
+      ? `<p>You: ${me.email ? `${escHtml(me.name || '')} &middot; ${escHtml(me.email)}${me.confirmed ? ' (confirmed)' : ''}` : 'not set up yet'}</p>
+         <div class="mini-btns"><button class="mini-btn" onclick="AndroidApp.editUser()">${me.email ? 'Change my name or email' : 'Add my name and email'}</button></div>` : ''));
+  html += section('Getting around',
+    `<ul><li>Tap a listing for its photos, details and tabs: Budget, Value, Offer, Comments and more.</li>
+     <li>The chips under the title filter by city and by what fits the budget; the box at the top (Newest) sorts.</li>
+     <li>&#8942; at the top is the menu: tasks for the computer, the buyer profile, sharing, computers, this help and the connection.</li>
+     <li>&#9733; keeps a listing in your favourites; the &#9733; at the top shows only those.</li>
+     <li>Pull down to refresh. The listings update as the computer rechecks them.</li></ul>`);
+  html += section('Connecting with a QR code',
+    `<p>The listings live on a computer running Durham Listing Tracker. A QR code tells the app where it is and lets this phone in.</p>
+     <ol><li><b>Invited by email:</b> save the QR code picture from the invite, tap <i>Use the QR code picture</i>, then enter your email and the 6-digit code emailed to you. An invite works once, for 7 days, only for the address it was sent to.</li>
+     <li><b>Your own computer:</b> open Durham Listing Tracker, click <i>Pair Mobile</i> and scan its code.</li></ol>
+     <p>Another computer shared with you? Menu, <i>Add a computer</i>, then scan or pick its QR code. With more than one, the app opens on <i>Your listings</i> to choose whose to see, with which are online; Back from the listings, or menu, <i>All computers</i>, returns there.</p>`);
+  if (role === 'admin') {
+    html += section('Sharing with someone',
+      `<ol><li>Menu, <i>Sharing</i>, <i>Invite someone</i>.</li>
+       <li>Enter their name and email, or tap <i>Contacts</i>.</li>
+       <li>Choose what they can do: Viewer, Peer or Admin.</li>
+       <li>Send it from your computer's email, or from this phone's email app.</li></ol>
+       <p>They install the app from the link in the email, then follow its steps. You can cancel an invite, or remove someone, on the same page.</p>
+       <div class="mini-btns"><button class="mini-btn go" onclick="history.back(); setTimeout(openSharing, 50)">Open Sharing</button></div>`);
+  }
+  html += section('Away from home',
+    `<p>The app reaches the computer over the internet, as long as the computer is on with Durham Listing Tracker running.</p>
+     <p>If the internet provider changes the computer's address, the app can't find it. The computer then emails ${accessShared ? 'you' : 'its recovery email'} the new address: open that email, save its QR code picture, and tap <i>Use the QR code picture from the email</i> on the app's <i>Can't reach your server</i> screen.</p>`);
+  html += section('Something wrong?',
+    `<ul><li><b>Can't reach the computer:</b> check it's on and Durham Listing Tracker is running, then menu, <i>Reconnect</i>.</li>
+     <li><b>Something is missing:</b> your level of access may not include it. Ask whoever shared the listings.</li>
+     <li><b>App update:</b> menu, <i>Check for app update</i>.</li></ul>`);
+  $('helpBody').innerHTML = html;
 }
 const canAdmin = () => !accessRole || accessRole === 'admin';
 
@@ -999,38 +1102,121 @@ async function doLogin() {
   }
 }
 
-// ------ Connection menu ------
-// Inside the Android app, window.AndroidApp hands these actions to the app, which owns the pairing.
+// ------ The menu ------
+// A page of its own (the drop-down outgrew a phone screen), with a page per area. The phone's
+// Back steps from an area to the menu, then to the listings. Pages it opens (Help, Sharing, the
+// buyer profile) go over it, so Back from them returns to the menu.
+let menuPage = null, menuDepth = 0, menuClosing = false;
+
 function toggleConnMenu(e) {
-  e.stopPropagation();
+  if (e) e.stopPropagation();
+  const overlay = $('menuOverlay');
+  if (!overlay.classList.contains('open')) {
+    history.pushState({ menu: 'root' }, '');
+    menuDepth = 1;
+    overlay.classList.add('open');
+  }
+  showMenuPage('root');
+}
+
+function menuGo(page) {
+  history.pushState({ menu: page }, '');
+  menuDepth = 2;
+  showMenuPage(page);
+}
+
+// Back to the listings, as after starting a task or switching profiles
+function closeMenu() {
+  if (!$('menuOverlay').classList.contains('open') || menuClosing) return;
+  menuClosing = true;
+  history.go(-menuDepth);
+}
+
+// The phone's Back, or the arrow: an area goes back to the menu, the menu to the listings
+function menuBack() {
+  if (menuClosing || menuDepth <= 1) {
+    $('menuOverlay').classList.remove('open');
+    menuClosing = false;
+    menuDepth = 0;
+    menuPage = null;
+  } else {
+    menuDepth = 1;
+    showMenuPage('root');
+  }
+}
+
+const menuRow = (icon, title, sub, onclick, extra = '') =>
+  `<button class="menu-row ${extra}" onclick="${onclick}"><span class="ico">${icon}</span>`
+  + `<span class="txt">${title}${sub ? `<div class="sub">${sub}</div>` : ''}</span>`
+  + (extra.includes('nav') ? '<span class="chev">&rsaquo;</span>' : '') + '</button>';
+
+function connectedTo() {
   let host = serverUrl;
   try { host = new URL(serverUrl).host; } catch(err) {}
-  $('connInfo').textContent = 'Connected to ' + (accessName || host)
-    + (accessRole && accessRole !== 'admin' ? ' \u00b7 ' + ROLE_LABELS[accessRole] + ' access' : '');
-  // Only app versions that can update themselves have this
-  $('updateBtn').hidden = !(window.AndroidApp && AndroidApp.checkForUpdate);
-  renderComputers();
-  if ($('connMenu').classList.toggle('open') && canAdmin()) loadProfiles();
+  return `Connected to <b>${escHtml(accessName || host)}</b>`
+    + (accessRole ? ` &middot; ${escHtml(ROLE_LABELS[accessRole])} access` : '');
+}
+
+function computersList() {
+  if (!appCan('computers')) return null;
+  try { return JSON.parse(AndroidApp.computers() || '[]'); } catch(e) { return []; }
+}
+
+function showMenuPage(page) {
+  menuPage = page;
+  const titles = { root: 'Menu', tasks: 'Computer tasks', profile: 'Buyer profile', computers: 'Computers',
+                   connection: 'Connection & app' };
+  $('menuTitle').textContent = titles[page] || 'Menu';
+  const body = $('menuBody');
+  const viewer = accessRole === 'viewer';
+  let html = '';
+  if (page === 'root') {
+    html += `<p class="menu-conn">${connectedTo()}</p>`;
+    if (!viewer) html += menuRow('&#8635;', 'Computer tasks', 'Recheck listings, search for new ones, read building sales', "menuGo('tasks')", 'nav');
+    if (!viewer) html += menuRow('&#128100;', 'Buyer profile', canAdmin() ? 'Finances, mortgage rates and needs; switch profiles' : 'Finances, mortgage rates and needs', "menuGo('profile')", 'nav');
+    if (canAdmin()) html += menuRow('&#128101;', 'Sharing', 'Invite someone, and see who has access', 'openSharing()', 'nav');
+    const list = computersList();
+    if (list) html += menuRow('&#128187;', 'Computers', list.length > 1 ? `${list.length} paired: switch, or add another` : 'Add another computer', "menuGo('computers')", 'nav');
+    html += menuRow('&#10067;', 'Help', 'How the app works, step by step', 'openHelp()', 'nav');
+    html += menuRow('&#128268;', 'Connection &amp; app', 'Reconnect, app update, disconnect', "menuGo('connection')", 'nav');
+  } else if (page === 'tasks') {
+    html += `<p class="menu-conn">These run on ${escHtml(accessName || 'the computer')}. Progress shows in the bar above the listings.</p>`;
+    html += menuRow('&#8635;', 'Recheck all listings', 'Checks every listing for price and status changes', "startJob('recheck')", 'job-btn');
+    html += menuRow('&#128269;', 'Search for new listings', 'Looks for new listings that match the buyer profile', "startJob('search')", 'job-btn');
+    html += menuRow('&#127970;', 'Read building sales', 'Reads recent sales in the listings&rsquo; buildings, for comparing prices', "startJob('sales')", 'job-btn');
+  } else if (page === 'profile') {
+    html += menuRow('&#128176;', 'Finances, mortgage rates &amp; needs', canAdmin() ? 'See and change them' : 'See them', 'openProfile()', 'nav');
+    html += `<div class="menu-head">${canAdmin() ? 'Profile in use (tap to switch)' : 'Profile in use'}</div><div id="profileList"><p class="menu-conn">Loading...</p></div>`;
+  } else if (page === 'computers') {
+    html += '<div id="computerList"></div>';
+    if (appCan('showComputers')) html += menuRow('&#128203;', 'All computers', 'Whose listings to open, with which are online', 'AndroidApp.showComputers()', 'nav');
+    html += menuRow('&#10133;', 'Add a computer', 'Scan its QR code, or use the picture from an invite', 'AndroidApp.addComputer()', 'nav');
+  } else if (page === 'connection') {
+    html += `<p class="menu-conn">${connectedTo()}</p>`;
+    html += menuRow('&#128260;', 'Reconnect', 'Reach the computer again, at whichever address answers', 'reconnect()');
+    if (appCan('checkForUpdate')) html += menuRow('&#11015;', 'Check for app update', 'Install the newer app your computer has, if any', 'AndroidApp.checkForUpdate()');
+    html += menuRow('&#9167;', 'Disconnect', 'This phone forgets this computer and its key', 'disconnect()', 'danger');
+  }
+  body.innerHTML = html;
+  body.scrollTop = 0;
+  if (page === 'profile') loadProfiles();
+  if (page === 'computers') renderComputers();
 }
 
 // ------ Computers this phone is paired with ------
 // The Android app keeps them, keys and all; the page only gets names, never keys.
 function renderComputers() {
-  const box = $('computersBox');
-  if (!(window.AndroidApp && typeof AndroidApp.computers === 'function')) { box.hidden = true; return; }
-  let list = [];
-  try { list = JSON.parse(AndroidApp.computers() || '[]'); } catch(e) {}
-  box.hidden = false;
-  $('computerList').innerHTML = list.map(c =>
-    `<button data-id="${escHtml(c.id)}" onclick="event.stopPropagation(); switchComputer(this)">`
-    + `${c.active ? '&#10003; ' : '&emsp;'}${escHtml(c.name || 'Computer')}`
-    + `${c.role && c.role !== 'admin' ? ' <span style="color:var(--text2)">(' + escHtml(ROLE_LABELS[c.role] || c.role) + ')</span>' : ''}`
-    + `</button>`).join('');
+  const box = $('computerList');
+  const list = computersList();
+  if (!box || !list) return;
+  box.innerHTML = list.map(c => menuRow(c.active ? '&#10003;' : '',
+      escHtml(c.name || 'Computer'),
+      (c.role ? escHtml(ROLE_LABELS[c.role] || c.role) + ' access' : '') + (c.active ? ' &middot; open now' : ''),
+      c.active ? 'closeMenu()' : `switchComputer('${escHtml(c.id)}')`, c.active ? 'on' : '')).join('');
 }
 
-function switchComputer(el) {
-  $('connMenu').classList.remove('open');
-  AndroidApp.switchComputer(el.dataset.id);
+function switchComputer(id) {
+  AndroidApp.switchComputer(id);
 }
 
 // ------ Buyer profiles ------
@@ -1039,26 +1225,32 @@ async function loadProfiles() {
   try {
     renderProfiles(await apiFetch('/api/profiles'));
   } catch(e) {
-    $('profileList').innerHTML = '<button disabled>Couldn\'t load profiles</button>';
+    if ($('profileList')) $('profileList').innerHTML = '<p class="menu-conn">Couldn\'t load the profiles.</p>';
   }
 }
 
 function renderProfiles(p) {
-  const row = (name, label) => `<button data-name="${escHtml(name)}" onclick="event.stopPropagation(); chooseProfile(this)">${name === p.active ? '&#10003; ' : '&emsp;'}${escHtml(label)}</button>`;
-  $('profileList').innerHTML = p.profiles.map(n => row(n, n)).join('') + row('', 'No profile');
+  const box = $('profileList');
+  if (!box) return;
+  if (!canAdmin()) {
+    box.innerHTML = `<p class="menu-conn">${p.active ? escHtml(p.active) : 'No profile'}. Only someone with Admin access can switch it.</p>`;
+    return;
+  }
+  const row = (name, label) => `<button class="menu-row ${name === p.active ? 'on' : ''}" data-name="${escHtml(name)}" onclick="chooseProfile(this)">`
+    + `<span class="ico">${name === p.active ? '&#10003;' : ''}</span><span class="txt">${escHtml(label)}</span></button>`;
+  box.innerHTML = p.profiles.map(n => row(n, n)).join('') + row('', 'No profile');
 }
 
 async function chooseProfile(el) {
-  $('profileList').innerHTML = '<button disabled>Switching...</button>';
+  $('profileList').innerHTML = '<p class="menu-conn">Switching...</p>';
   try {
     renderProfiles(await apiFetch('/api/profiles/active?name=' + encodeURIComponent(el.dataset.name), { method: 'POST' }));
-    $('connMenu').classList.remove('open');
+    closeMenu();
     loadListings(true);  // qualification follows the profile's finances
   } catch(e) {
-    $('profileList').innerHTML = '<button disabled>Couldn\'t switch profiles</button>';
+    if ($('profileList')) $('profileList').innerHTML = '<p class="menu-conn">Couldn\'t switch profiles. Try again.</p>';
   }
 }
-document.addEventListener('click', () => $('connMenu').classList.remove('open'));
 
 function reconnect() {
   if (window.AndroidApp) { AndroidApp.reconnect(); return; }
@@ -1338,7 +1530,10 @@ function hideDetail() {
 }
 
 window.addEventListener('popstate', () => {
+  if ($('helpOverlay').classList.contains('open')) { $('helpOverlay').classList.remove('open'); return; }
+  if ($('shareOverlay').classList.contains('open')) { $('shareOverlay').classList.remove('open'); return; }
   if ($('profileOverlay').classList.contains('open')) { $('profileOverlay').classList.remove('open'); return; }
+  if ($('menuOverlay').classList.contains('open')) { menuBack(); return; }
   if ($('detailOverlay').classList.contains('open')) hideDetail();
 });
 
@@ -1373,7 +1568,6 @@ const rateName = r => `${r.term}-yr ${r.kind}`;
 const pct2 = rate => (rate * 100).toFixed(2) + '%';
 
 async function openProfile() {
-  $('connMenu').classList.remove('open');
   const overlay = $('profileOverlay');
   if (!overlay.classList.contains('open')) history.pushState({ profile: true }, '');
   overlay.classList.add('open');
@@ -1498,6 +1692,123 @@ async function saveProfile() {
     btn.textContent = 'Save';
     alert(e.status === 400 ? 'One of the numbers is out of range.' : 'Couldn\'t save: ' + (e.message || e));
   }
+}
+
+// ------ Sharing (Admins) ------
+// An invite works once, only for the address it went to: the person enters that address in the
+// app, then a code the computer emails there. It goes out by email from the computer's account,
+// or from this phone's own email app.
+let sharing = null;
+const shareDraft = { name: '', email: '', role: 'viewer' };
+const appCan = name => typeof AndroidApp !== 'undefined' && typeof AndroidApp[name] === 'function';
+
+async function openSharing() {
+  const overlay = $('shareOverlay');
+  if (!overlay.classList.contains('open')) history.pushState({ sharing: true }, '');
+  overlay.classList.add('open');
+  $('shareBody').innerHTML = '<div class="loading"><div class="spinner"></div> Loading...</div>';
+  try {
+    sharing = await apiFetch('/api/sharing');
+    renderSharing();
+  } catch(e) {
+    $('shareBody').innerHTML = errorState(e.status === 403 ? 'Only someone with Admin access can share the listings'
+                                          : 'Couldn\'t load who the listings are shared with', 'openSharing()');
+  }
+}
+
+const roleLabel = role => ((sharing && sharing.roles.find(r => r.role === role)) || {}).label || role;
+
+function shareDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+}
+
+function renderSharing(message) {
+  const s = sharing;
+  const roleHelp = (s.roles.find(r => r.role === shareDraft.role) || {}).help || '';
+  let html = '<div class="profile-group"><h3>Invite someone</h3>';
+  if (!s.secure) {
+    html += '<p class="profile-note">Your computer has no internet (https) address right now, so an invite can\'t be sent. Check Pair Mobile on the computer.</p></div>';
+  } else if (!s.can_email) {
+    html += '<p class="profile-note">Set up your email on the computer first (Pair Mobile &rsaquo; Recovery email): the code that confirms an invite is emailed from that account.</p></div>';
+  } else {
+    html += `
+      <div class="share-field"><span>Their name</span>
+        <input type="text" id="shareName" maxlength="40" autocomplete="off" value="${escHtml(shareDraft.name)}" oninput="shareDraft.name = this.value"></div>
+      <div class="share-field"><span>Their email</span>
+        <div class="with-btn"><input type="email" id="shareEmail" inputmode="email" autocomplete="off" value="${escHtml(shareDraft.email)}" oninput="shareDraft.email = this.value">
+        ${appCan('pickContactEmail') ? '<button class="mini-btn" onclick="AndroidApp.pickContactEmail()">Contacts</button>' : ''}</div></div>
+      <div class="share-field"><span>What they can do</span>
+        <div class="share-roles">${s.roles.map(r => `<label class="${r.role === shareDraft.role ? 'on' : ''}"><input type="radio" name="shareRole" value="${r.role}" ${r.role === shareDraft.role ? 'checked' : ''} onchange="shareDraft.role = this.value; renderSharing()">${escHtml(r.label)}</label>`).join('')}</div>
+        <div class="profile-note" style="margin:4px 0 0">${escHtml(roleHelp)}</div></div>
+      <div class="share-send">
+        <button class="profile-save" id="shareByComputer" onclick="sendInvite('computer')">Email it from my computer</button>
+        ${appCan('sendInviteEmail') ? '<button class="profile-save alt" id="shareByPhone" onclick="sendInvite(\'phone\')">Send it from my phone&rsquo;s email</button>'
+          : '<p class="profile-note">To send invites from this phone\'s own email app, update the app (menu &rsaquo; Check for app update).</p>'}
+      </div>
+      ${message ? `<p class="profile-note" style="color:var(--green)">${escHtml(message)}</p>` : ''}
+      <p class="profile-note">The invite works once, for 7 days, and only for that email address: the app asks them for it, then for a code your computer emails there.</p>
+    </div>`;
+  }
+  if (s.invites.length) {
+    html += '<div class="profile-group"><h3>Invites waiting</h3>' + s.invites.map(i => `
+      <div class="share-person"><div class="who">${escHtml(i.name)} &middot; ${escHtml(roleLabel(i.role))}<div class="sub">${escHtml(i.email)}, until ${shareDate(i.expires)}</div></div>
+      <button class="mini-btn bad" onclick="cancelInvite('${escHtml(i.id)}', this)">Cancel</button></div>`).join('') + '</div>';
+  }
+  html += '<div class="profile-group"><h3>Shared with</h3>' + (s.shares.length ? s.shares.map(p => `
+      <div class="share-person"><div class="who">${escHtml(p.name)} &middot; ${escHtml(roleLabel(p.role))}${p.me ? ' (this phone)' : ''}
+        <div class="sub">${p.email ? escHtml(p.email) + ' &middot; ' : ''}${p.last_used ? 'last used ' + shareDate(p.last_used) : 'not used yet'}</div></div>
+      ${p.me ? '' : `<button class="mini-btn bad" onclick="removeShare('${escHtml(p.id)}', this)">Remove</button>`}</div>`).join('')
+    : '<p class="profile-note" style="margin:10px 0">Nobody else yet.</p>') + '</div>';
+  $('shareBody').innerHTML = html;
+}
+
+// The phone's contact picker hands back the chosen address (see the app's pickContactEmail)
+window.onContactPicked = function(picked) {
+  if (!picked || !picked.email) return;
+  shareDraft.email = picked.email;
+  if (picked.name && !shareDraft.name.trim()) shareDraft.name = picked.name.slice(0, 40);
+  if (sharing) renderSharing();
+};
+
+async function sendInvite(via) {
+  const name = shareDraft.name.trim(), email = shareDraft.email.trim();
+  if (!name) { $('shareName').focus(); alert('Enter their name.'); return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { $('shareEmail').focus(); alert('Enter their email address.'); return; }
+  const btn = $(via === 'computer' ? 'shareByComputer' : 'shareByPhone');
+  btn.disabled = true;
+  btn.textContent = via === 'computer' ? 'Sending...' : 'Getting the invite ready...';
+  try {
+    const out = await apiFetch('/api/sharing/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email, role: shareDraft.role, via }), timeout: 60000 });  // the computer may be emailing
+    const mail = out.email;
+    delete out.email;
+    sharing = out;
+    shareDraft.name = ''; shareDraft.email = '';
+    if (mail) {
+      AndroidApp.sendInviteEmail(JSON.stringify(mail));
+      renderSharing(`Your email app has the invite to ${mail.to} ready: tap Send there. If you don't send it, cancel it below.`);
+    } else {
+      renderSharing(`Invite emailed to ${email.toLowerCase()} from your computer.`);
+    }
+  } catch(e) {
+    btn.disabled = false;
+    renderSharing();
+    alert(e.detail || 'Couldn\'t make the invite. Check the Invites waiting list before trying again: it may have gone out.');
+  }
+}
+
+async function cancelInvite(id, btn) {
+  if (!confirm('Cancel this invite? Its QR code stops working.')) return;
+  btn.disabled = true;
+  try { sharing = await apiFetch('/api/sharing/invites/' + encodeURIComponent(id), { method: 'DELETE' }); renderSharing(); }
+  catch(e) { btn.disabled = false; alert('Couldn\'t cancel it. Try again.'); }
+}
+
+async function removeShare(id, btn) {
+  if (!confirm('Remove their access? Their phone stops seeing your listings straight away.')) return;
+  btn.disabled = true;
+  try { sharing = await apiFetch('/api/sharing/shares/' + encodeURIComponent(id), { method: 'DELETE' }); renderSharing(); }
+  catch(e) { btn.disabled = false; alert(e.detail || 'Couldn\'t remove it. Try again.'); }
 }
 
 function renderDetail() {
@@ -2374,7 +2685,7 @@ async function pollJobs() {
 }
 
 async function startJob(job) {
-  $('connMenu').classList.remove('open');
+  closeMenu();
   if (job !== 'cancel') {
     jobRequested = job;
     jobRequestedAt = Date.now();
