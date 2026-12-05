@@ -26,6 +26,8 @@ from listingtracker.db import (
     get_latest_snapshot,
     get_consecutive_blocked_count,
     update_listing,
+    update_listing_details,
+    set_listing_active,
     save_listing_images,
     get_listing_images,
     save_price_history,
@@ -139,13 +141,46 @@ def _random_delay(listing_index: int) -> None:
     time.sleep(base)
 
 
-def _store_html(html: str, snapshot_id: int) -> str:
+def _store_html(html: str, snapshot_id) -> str:
     today_dir = HTML_CACHE_DIR / date.today().isoformat()
     today_dir.mkdir(parents=True, exist_ok=True)
     path = today_dir / f"{snapshot_id}.html.gz"
     with gzip.open(path, "wt", encoding="utf-8") as f:
         f.write(html)
     return str(path)
+
+
+class Held:
+    """Changes to listings already tracked, found during a check and held back until it ends, then
+    written together (db.one_transaction): until then the window and the phone keep showing the
+    listings as they were, so they stay usable while the check runs."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._writes: list = []
+
+    def __len__(self):
+        return len(self._writes)
+
+    def add(self, write) -> None:
+        with self._lock:
+            self._writes.append(write)
+
+    def apply(self) -> int:
+        from listingtracker.db import one_transaction
+        with self._lock:
+            writes, self._writes = self._writes, []
+        if not writes:
+            return 0
+        started = time.monotonic()
+        with one_transaction():
+            for write in writes:
+                try:
+                    write()
+                except Exception as e:
+                    logger.error("A held change couldn't be saved: %s", e, exc_info=True)
+        logger.info("Saved %d held listing updates at once (%.1fs)", len(writes), time.monotonic() - started)
+        return len(writes)
 
 
 def _get_domain(url: str) -> str:
@@ -177,10 +212,20 @@ def fetch_listing(
     adapter: SiteAdapter,
     listing_index: int = 0,
     progress_callback=None,
+    held: Optional[Held] = None,
 ) -> tuple[Optional[Snapshot], list]:
-    """Fetch a single listing. Returns (snapshot, changes)."""
+    """Fetch a single listing. Returns (snapshot, changes). With *held*, what changes for a
+    listing already tracked is kept there to be written at the end of the check; a new listing's
+    details are written straight away."""
     changes = []
 
+    def write(fn):
+        if held is not None and known:
+            held.add(fn)
+        else:
+            fn()
+
+    known = False
     if not _check_domain_limit(listing.url):
         logger.warning("Domain load limit reached for %s, skipping", listing.url)
         return None, []
@@ -191,6 +236,9 @@ def fetch_listing(
 
     if listing_index > 0:
         _random_delay(listing_index)
+
+    prev = get_latest_snapshot(listing.id)
+    known = prev is not None  # tracked from before: what changes waits for the end of the check
 
     try:
         logger.info("Fetching %s", listing.url)
@@ -209,7 +257,6 @@ def fetch_listing(
 
         if page.refused or adapter.detect_blocked(html):
             logger.warning("BLOCKED on %s (answered %d)", listing.url, page.status)
-            prev = get_latest_snapshot(listing.id)
 
             # If we already have good data, don't overwrite with a blocked snapshot
             if prev and prev.list_price and prev.status not in (Status.BLOCKED, Status.UNKNOWN):
@@ -222,14 +269,14 @@ def fetch_listing(
                 status=Status.BLOCKED,
                 parse_errors=f"Blocked by {listing.site}",
             )
-            snap_id = add_snapshot(snap)
-            snap.id = snap_id
 
-            blocked_count = get_consecutive_blocked_count(listing.id)
-            if blocked_count >= 3:
-                listing.active = False
-                update_listing(listing)
-                logger.warning("Auto-disabled %s after 3 consecutive blocks", listing.url)
+            def save_blocked():
+                snap.id = add_snapshot(snap)
+                if get_consecutive_blocked_count(listing.id) >= 3:
+                    listing.active = False
+                    set_listing_active(listing.id, False)
+                    logger.warning("Auto-disabled %s after 3 consecutive blocks", listing.url)
+            write(save_blocked)
 
             changes = diff_snapshots(listing, prev, snap)
             return snap, changes
@@ -240,14 +287,17 @@ def fetch_listing(
                         else "not a home" if not_a_home(parsed.get("property_type")) else None)
         if not_for_sale:
             logger.info("Skipping %s, %s (%s)", listing.url, not_for_sale, parsed.get("property_type"))
-            delete_listing(listing.id)
-            pass_over(listing.url)  # and searches leave it alone for a while
+
+            def drop():
+                delete_listing(listing.id)
+                pass_over(listing.url)  # and searches leave it alone for a while
+            write(drop)
             return None, []
 
         # A home also on other sites: one copy is kept, so the same unit doesn't appear once per
         # site. A better site's copy (SITE_PREFERENCE) wins over one just found; a favourite, a
         # listing with notes or one tracked from before always stays.
-        if parsed.get("mls_number") and get_latest_snapshot(listing.id) is None:
+        if parsed.get("mls_number") and prev is None:
             others = listings_with_mls(parsed["mls_number"], other_than=listing.id)
             if any(site_rank(o["site"]) <= site_rank(listing.site) for o in others):
                 logger.info("%s is MLS %s, already tracked from %s; not added twice", listing.url,
@@ -276,9 +326,6 @@ def fetch_listing(
             listing.neighbourhood = parsed["neighbourhood"]
         if parsed.get("mls_number"):
             listing.mls_number = parsed["mls_number"]
-        update_listing(listing)
-
-        prev = get_latest_snapshot(listing.id)
 
         snap = Snapshot(
             listing_id=listing.id,
@@ -309,23 +356,33 @@ def fetch_listing(
             parse_errors=parsed.get("parse_errors"),
         )
 
-        snap_id = add_snapshot(snap)
-        snap.id = snap_id
-        save_price_history(listing.id, parsed.get("list_date"), parsed.get("price_history") or [])
-        if "past_sales" in parsed:  # only sites that report sales; others leave what's stored
-            save_past_sales(listing.id, parsed["past_sales"])
-        save_area_sales(parsed.get("area_sales") or [])
-
-        raw_path = _store_html(html, snap_id)
-        snap.raw_html_path = raw_path
-
+        image_urls = []
         if not get_listing_images(listing.id):
             try:
-                image_urls = adapter.extract_images(html, url=listing.url)
-                if image_urls:
-                    save_listing_images(listing.id, image_urls, source=adapter.site_name)
+                image_urls = adapter.extract_images(html, url=listing.url) or []
             except Exception as e:
                 logger.debug("Image extraction failed for %s: %s", listing.url, e)
+
+        # The page is kept on disk now (it's large) and named after its snapshot once saved
+        page_file = Path(_store_html(html, f"held-{listing.id}-{time.monotonic_ns()}"))
+        del html
+
+        def save():
+            update_listing_details(listing)
+            snap.id = add_snapshot(snap)
+            save_price_history(listing.id, parsed.get("list_date"), parsed.get("price_history") or [])
+            if "past_sales" in parsed:  # only sites that report sales; others leave what's stored
+                save_past_sales(listing.id, parsed["past_sales"])
+            save_area_sales(parsed.get("area_sales") or [])
+            if image_urls:
+                save_listing_images(listing.id, image_urls, source=adapter.site_name)
+            try:
+                named = page_file.with_name(f"{snap.id}.html.gz")
+                page_file.replace(named)
+                snap.raw_html_path = str(named)
+            except OSError as e:
+                logger.debug("Saved page not renamed: %s", e)
+        write(save)
 
         changes = diff_snapshots(listing, prev, snap)
 
@@ -343,8 +400,10 @@ def fetch_listing(
                 status=Status.UNKNOWN,
                 parse_errors=str(e),
             )
-            snap_id = add_snapshot(snap)
-            snap.id = snap_id
+
+            def save_failed():
+                snap.id = add_snapshot(snap)
+            write(save_failed)
             return snap, []
         except Exception:
             return None, []
@@ -357,6 +416,7 @@ def _fetch_domain_batch(
     done_count: list,
     total: int,
     cancel_check=None,
+    held: Optional[Held] = None,
 ) -> tuple[list[Snapshot], list]:
     """Fetch these listings from one site, one after another, as one visit."""
     snapshots: list[Snapshot] = []
@@ -389,7 +449,7 @@ def _fetch_domain_batch(
                             listing.address or listing.url,
                         )
 
-                snap, ch = fetch_listing(listing, reader, adapter, listing_index=i)
+                snap, ch = fetch_listing(listing, reader, adapter, listing_index=i, held=held)
                 if snap:
                     snapshots.append(snap)
                 changes.extend(ch)
@@ -424,14 +484,14 @@ def fetch_all(
     progress_callback=None,
     cancel_check=None,
     batch_callback=None,
+    hold: bool = False,
 ) -> tuple[list[Snapshot], list]:
     """Fetch listings in batches, running domains in parallel within each batch.
 
     *batch_callback(snapshots, changes)* is called after each batch so the
-    caller can refresh the UI mid-run.
+    caller can refresh the UI mid-run. With *hold*, what changes for listings already tracked is
+    written all at once when the run ends or is stopped (see Held), not as each page is read.
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
     active = [l for l in listings if l.active]
     before_count = len(active)
     active = _filter_already_fetched_today(active)
@@ -446,6 +506,21 @@ def fetch_all(
     total = len(active)
     all_snapshots: list[Snapshot] = []
     all_changes: list = []
+    held = Held() if hold else None
+    try:
+        _fetch_batches(active, total, all_snapshots, all_changes, progress_callback, cancel_check,
+                       batch_callback, held)
+    finally:
+        if held is not None:
+            if progress_callback and len(held):
+                progress_callback(total - 1, total, f"Saving {len(held)} updates at once")
+            held.apply()
+    return all_snapshots, sort_changes(all_changes)
+
+
+def _fetch_batches(active, total, all_snapshots, all_changes, progress_callback, cancel_check,
+                   batch_callback, held) -> None:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     for batch_start in range(0, len(active), BATCH_SIZE):
         if cancel_check and cancel_check():
@@ -490,7 +565,7 @@ def fetch_all(
                     _fetch_domain_batch,
                     chunk,
                     progress_callback, progress_lock, done_count, total,
-                    cancel_check,
+                    cancel_check, held,
                 )] = domain
 
             for f in as_completed(futures):
@@ -511,8 +586,6 @@ def fetch_all(
                 batch_callback(batch_snaps, batch_changes)
             except Exception:
                 pass
-
-    return all_snapshots, sort_changes(all_changes)
 
 
 SEARCH_PAGES = 3  # results pages read per Zolo or REW search, while each brings new listings

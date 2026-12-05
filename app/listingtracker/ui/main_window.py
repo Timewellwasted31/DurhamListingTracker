@@ -380,6 +380,7 @@ class FetchWorker(QObject):
                 progress_callback=on_progress,
                 cancel_check=lambda: self._cancelled,
                 batch_callback=on_batch,
+                hold=True,  # the listings stay as they were until the check ends, then all change at once
             )
             self.finished.emit(snaps, changes)
         except Exception as e:
@@ -574,6 +575,12 @@ class MainWindow(QMainWindow):
         operations.attach(self._phone_job.emit)
 
         QTimer.singleShot(3000, self._check_for_updates)
+
+        # A Peer's suggested offer comes in from the phone: mark it in the list without a reload
+        self._suggestions_stamp = None
+        self._suggestions_timer = QTimer(self)
+        self._suggestions_timer.timeout.connect(self._check_suggestions)
+        self._suggestions_timer.start(30_000)
 
     def _build_ui(self):
         central = QWidget()
@@ -1126,6 +1133,18 @@ class MainWindow(QMainWindow):
         cleanup_non_purchasable()
         self._refresh_list_no_cleanup()
 
+    def _check_suggestions(self):
+        from listingtracker import discussion
+        try:
+            stamp = discussion.suggestions_stamp()
+        except Exception as e:
+            logger.debug("Suggested offers unreadable: %s", e)
+            return
+        if self._suggestions_stamp is not None and stamp != self._suggestions_stamp:
+            logger.info("A suggested offer changed: marking the list")
+            self._populate_list()
+        self._suggestions_stamp = stamp
+
     def _refresh_list_no_cleanup(self):
         """Reload listing list from DB without running cleanup (safe during add→fetch)."""
         from listingtracker.fetcher import resolve_city
@@ -1146,8 +1165,27 @@ class MainWindow(QMainWindow):
         self._sync_map_data()
 
     def _populate_list(self):
+        """Redraw the list. The open listing stays open as it is, so a redraw (a peer's offer, the
+        end of a check) doesn't reset what you're doing in it; another one opens only when it was
+        filtered out."""
         current = self.listing_list.currentItem()
         selected_id = current.data(Qt.ItemDataRole.UserRole) if current else None
+        scroll = self.listing_list.verticalScrollBar().value()
+        self.listing_list.blockSignals(True)
+        try:
+            self._fill_list(selected_id)
+        finally:
+            self.listing_list.blockSignals(False)
+        current = self.listing_list.currentItem()
+        now_id = current.data(Qt.ItemDataRole.UserRole) if current else None
+        if now_id == selected_id:
+            self.listing_list.verticalScrollBar().setValue(scroll)
+            if current is not None:  # after a new sort it may have moved out of sight
+                self.listing_list.scrollToItem(current, QAbstractItemView.ScrollHint.EnsureVisible)
+        elif now_id is not None:
+            self._on_listing_selected(self.listing_list.currentRow())
+
+    def _fill_list(self, selected_id):
         selected_row = None
         self.listing_list.clear()
         sort_mode = self.sort_combo.currentText()
@@ -1155,6 +1193,8 @@ class MainWindow(QMainWindow):
         cfg = self.finance_cfg
         profile = self._active_profile
         changed = self._last_changes
+        from listingtracker import discussion
+        suggested = discussion.suggested_by()
         # Sorting by price, size, monthly cost or value is for homes one can buy: sold ones are left out
         by_value = sort_mode.split(" (")[0] in ("Price", "Sqft", "Monthly", "Value Score")
 
@@ -1332,6 +1372,9 @@ class MainWindow(QMainWindow):
 
                 if snap and snap.power_of_sale:
                     line2_parts.append("POS")
+
+                for offer in suggested.get(listing.id, []):  # a Peer's suggested offer, and whose
+                    line2_parts.append(f"Offer by {offer['by']} ${offer['price']:,.0f}")
 
                 if _vscore > 0:
                     line2_parts.append(f"V:{_vscore:.0f}")
@@ -1559,7 +1602,6 @@ class MainWindow(QMainWindow):
 
         self._fetch_thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_fetch_progress)
-        self._worker.batch_done.connect(self._on_batch_done)
         self._worker.finished.connect(self._on_fetch_finished)
         self._worker.error.connect(self._on_fetch_error)
         self._worker.finished.connect(self._fetch_thread.quit)
@@ -1677,12 +1719,6 @@ class MainWindow(QMainWindow):
         self.progress_label.setVisible(True)
         self.statusBar().showMessage(f"Fetching {current+1}/{total}: {address}")
 
-    def _on_batch_done(self, snapshots: list, changes: list):
-        """Refresh UI after each batch so the user sees progress."""
-        self._listings_cache = get_all_listings(active_only=False)
-        self._listing_snapshots = get_all_latest_snapshots()
-        self._populate_list()
-
     def _on_fetch_finished(self, snapshots: list, changes: list):
         elapsed = self._format_elapsed()
         self._elapsed_timer.stop()
@@ -1713,6 +1749,11 @@ class MainWindow(QMainWindow):
 
         self._show_changes(changes)
         self._refresh_list_no_cleanup()
+        open_id = self.detail_pane.current_listing_id()
+        if open_id is not None and any(s.listing_id == open_id for s in snapshots):
+            row = self.listing_list.currentRow()
+            if row >= 0 and self.listing_list.item(row).data(Qt.ItemDataRole.UserRole) == open_id:
+                self._on_listing_selected(row)  # its new details
         self._refresh_cross_refs()
         self._send_notifications(changes)
 
@@ -1890,8 +1931,7 @@ class MainWindow(QMainWindow):
             listing = add_listing(url, adapter.site_name)
             if listing is not None:
                 new_listings.append(listing)
-
-        self._refresh_list_no_cleanup()
+        # The list isn't redrawn until the details are in, so it stays put while you use it
 
         already = len(normalized) - len(new_urls)
         added = len(new_listings)
@@ -1948,7 +1988,6 @@ class MainWindow(QMainWindow):
 
         self._fetch_thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_fetch_progress)
-        self._worker.batch_done.connect(self._on_batch_done)
         self._worker.finished.connect(self._on_fetch_finished)
         self._worker.error.connect(self._on_fetch_error)
         self._worker.finished.connect(self._fetch_thread.quit)

@@ -116,6 +116,24 @@ def offers(listing_id: int) -> tuple[Optional[dict], list[dict]]:
     return official, others
 
 
+def suggested_by() -> dict[int, list[dict]]:
+    """Each listing's suggested offers from people other than the Admin: [{"by": name, "price"}],
+    oldest first, to mark the listing with who suggested what."""
+    out: dict[int, list[dict]] = {}
+    with _connect() as conn:
+        for r in conn.execute("SELECT listing_id, author, price FROM offer_suggestions "
+                              "WHERE author_id != ? ORDER BY updated", (OFFICIAL,)):
+            out.setdefault(r[0], []).append({"by": r[1] or "Someone", "price": r[2]})
+    return out
+
+
+def suggestions_stamp() -> tuple:
+    """Changes whenever anyone but the Admin sets, changes or removes a suggested offer."""
+    with _connect() as conn:
+        return tuple(conn.execute("SELECT count(*), max(updated), sum(price) FROM offer_suggestions "
+                                  "WHERE author_id != ?", (OFFICIAL,)).fetchone())
+
+
 def offered_listings() -> dict[int, float]:
     """Listings with an official suggested offer, and its price."""
     with _connect() as conn:

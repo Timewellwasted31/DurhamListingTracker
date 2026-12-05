@@ -575,6 +575,7 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .badge.qualifies { background: rgba(76,175,80,.15); color: var(--green); }
 .badge.no-qualify { background: rgba(239,83,80,.15); color: var(--red); }
 .badge.pos { background: rgba(255,152,0,.15); color: var(--orange); }
+.badge.offer-by { background: rgba(129,212,250,.15); color: #81d4fa; }
 .filters.secondary { padding-top: 0; }
 .chip.yes.active { background: var(--green); border-color: var(--green); }
 .chip.no.active { background: var(--red); border-color: var(--red); }
@@ -1450,6 +1451,7 @@ function renderListings() {
             <span class="badge ${st.cls}">${st.label}</span>
             ${qualBadge(l)}
             ${l.pos ? '<span class="badge pos">Power of sale</span>' : ''}
+            ${(l.offers_by || []).map(o => `<span class="badge offer-by">Offer by ${escHtml(o.by)}: ${formatPrice(o.price)}</span>`).join('')}
             ${l.city ? `<span class="badge">${escHtml(l.city)}</span>` : ''}
             ${l.type ? `<span class="badge">${escHtml(l.type)}</span>` : ''}
           </div>

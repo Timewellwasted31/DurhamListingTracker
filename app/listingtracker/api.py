@@ -170,6 +170,8 @@ def list_listings(role: str = Depends(verify_api_key)):
     listings = get_all_listings(active_only=True)
     guesser = purchaseprice.type_guesser(listings, snapshots)
     cfg, profile = _buyer()
+    from listingtracker import discussion
+    suggested = discussion.suggested_by()  # who else suggested an offer, on each listing
     cards = []
     for lst in listings:
         snap = snapshots.get(lst.id)
@@ -181,6 +183,8 @@ def list_listings(role: str = Depends(verify_api_key)):
         if _private_finances(role):
             money = {"pos": money.get("pos")}
         card.update(_compact(money))
+        if suggested.get(lst.id):
+            card["offers_by"] = suggested[lst.id]
         change = changed.get(lst.id)
         if change:  # what the last check found: {"rank", "label", "changes"}
             card["change"] = {"rank": lastcheck.rank(change), "label": lastcheck.label(change),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import sqlite3
 import logging
 from contextlib import contextmanager
@@ -205,8 +206,44 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+class _HeldConnection(sqlite3.Connection):
+    """A connection whose writes are committed together: each write's own commit() waits."""
+    def commit(self):
+        pass
+
+
+_held = threading.local()
+
+
+@contextmanager
+def one_transaction():
+    """Every write on this thread inside the block lands in one transaction, so other readers
+    (the window, the phone) see all of it at once or none of it."""
+    if getattr(_held, "conn", None) is not None:
+        yield  # already inside one
+        return
+    conn = sqlite3.connect(str(DB_PATH), factory=_HeldConnection, timeout=30)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.row_factory = sqlite3.Row
+    _held.conn = conn
+    try:
+        yield
+        sqlite3.Connection.commit(conn)
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        _held.conn = None
+        conn.close()
+
+
 @contextmanager
 def _connect():
+    held = getattr(_held, "conn", None)
+    if held is not None:
+        yield held
+        return
     conn = get_connection()
     try:
         yield conn
@@ -385,6 +422,24 @@ def get_listing_by_url(url: str) -> Optional[Listing]:
             "SELECT * FROM listings WHERE url = ?", (url,)
         ).fetchone()
         return _row_to_listing(row) if row else None
+
+
+def update_listing_details(listing: Listing) -> None:
+    """Save what a listing's page says about it (address, unit, building, city, neighbourhood, MLS),
+    leaving what the user set (favourite, notes) as it is now."""
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE listings SET mls_number=?, address=?, unit=?, building_name=?, city=?, "
+            "neighbourhood=? WHERE id=?",
+            (listing.mls_number, listing.address, listing.unit, listing.building_name,
+             listing.city, listing.neighbourhood, listing.id))
+        conn.commit()
+
+
+def set_listing_active(listing_id: int, active: bool) -> None:
+    with _connect() as conn:
+        conn.execute("UPDATE listings SET active=? WHERE id=?", (1 if active else 0, listing_id))
+        conn.commit()
 
 
 def update_listing(listing: Listing) -> None:
