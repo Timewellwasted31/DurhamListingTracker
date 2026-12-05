@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import gzip
 import logging
+import re
 import threading
 from pathlib import Path
+from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -100,5 +102,43 @@ def refresh(force: bool = False) -> dict[str, int]:
     return filled
 
 
+LINKS_STATE_KEY = "links_from_logs"
+_NOT_ADDED_TWICE = re.compile(r"fetcher: (https?://\S+) is MLS (\w+), already tracked from ([\w.]+); not added twice")
+
+
+def links_from_logs(logs_dir: Optional[Path] = None) -> int:
+    """Once: the copies of tracked homes on other sites that searches turned away before the app
+    kept their pages (each was logged), remembered as those homes' links. Returns how many."""
+    from listingtracker import db
+    from listingtracker.fetcher import get_adapter_for_url
+    from listingtracker.paths import LOGS_DIR
+
+    if db.get_state(LINKS_STATE_KEY):
+        return 0
+    added = 0
+    for log in sorted((logs_dir or LOGS_DIR).glob("tracker-*.log")):
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for url, mls, kept_site in _NOT_ADDED_TWICE.findall(text):
+            adapter = get_adapter_for_url(url)
+            kept = [o for o in db.listings_with_mls(mls, other_than=-1) if o["site"] == kept_site]
+            if adapter and kept:
+                db.add_listing_link(kept[0]["id"], adapter.site_name, url)
+                added += 1
+    db.set_state(LINKS_STATE_KEY, "1")
+    logger.info("Remembered %d pages of tracked homes on other sites from the logs", added)
+    return added
+
+
+def _on_start() -> None:
+    try:
+        links_from_logs()
+    except Exception as e:
+        logger.warning("Couldn't read other sites' pages from the logs: %s", e)
+    refresh()
+
+
 def refresh_in_background() -> None:
-    threading.Thread(target=refresh, name="saved-pages-refresh", daemon=True).start()
+    threading.Thread(target=_on_start, name="saved-pages-refresh", daemon=True).start()

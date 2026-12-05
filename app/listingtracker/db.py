@@ -178,6 +178,15 @@ CREATE TABLE IF NOT EXISTS offer_suggestions (
     updated TEXT NOT NULL,
     PRIMARY KEY (listing_id, author_id)
 );
+
+-- The same home on other sites. One copy is tracked (SITE_PREFERENCE); these are the others'
+-- pages, so "View on ..." can offer each site
+CREATE TABLE IF NOT EXISTS listing_links (
+    listing_id INTEGER NOT NULL REFERENCES listings(id),
+    site TEXT NOT NULL,
+    url TEXT NOT NULL,
+    PRIMARY KEY (listing_id, url)
+);
 """
 
 # Every table whose rows belong to one listing, as (table, column), children before `listings`
@@ -190,6 +199,7 @@ _LISTING_CHILDREN = (
     ("comparables", "favorite_id"),
     ("listing_comments", "listing_id"),
     ("offer_suggestions", "listing_id"),
+    ("listing_links", "listing_id"),
 )
 
 SEED_URLS = [
@@ -708,6 +718,58 @@ def replaceable(row: dict) -> bool:
     """A copy found in the last day that the user hasn't favourited or written on."""
     recent = (datetime.utcnow() - JUST_FOUND).isoformat()
     return not row["favorited"] and not (row["user_notes"] or "").strip() and (row["date_added"] or "") >= recent
+
+
+def add_listing_link(listing_id: int, site: str, url: str) -> None:
+    """Remember the same home's page on another site (a copy not tracked twice)."""
+    url = normalize_url(url)
+    with _connect() as conn:
+        own = conn.execute("SELECT url FROM listings WHERE id = ?", (listing_id,)).fetchone()
+        if own is None or own["url"] == url:
+            return
+        conn.execute("INSERT OR IGNORE INTO listing_links (listing_id, site, url) VALUES (?,?,?)",
+                     (listing_id, site, url))
+        conn.commit()
+
+
+def move_listing_links(from_id: int, to_id: int) -> None:
+    """A copy gives way to another of the same home: its page, and the pages it knew of on other
+    sites, become the kept copy's links."""
+    with _connect() as conn:
+        row = conn.execute("SELECT site, url FROM listings WHERE id = ?", (from_id,)).fetchone()
+        own = conn.execute("SELECT url FROM listings WHERE id = ?", (to_id,)).fetchone()
+        if own is None:
+            return
+        pages = [(r["site"], r["url"]) for r in conn.execute(
+            "SELECT site, url FROM listing_links WHERE listing_id = ?", (from_id,))]
+        if row is not None:
+            pages.append((row["site"], row["url"]))
+        conn.executemany("INSERT OR IGNORE INTO listing_links (listing_id, site, url) VALUES (?,?,?)",
+                         [(to_id, site, url) for site, url in pages if url != own["url"]])
+        conn.commit()
+
+
+def listing_links(listing_id: int) -> list[dict]:
+    """Every site the home is on, as [{"site", "url"}]: the tracked copy first, then the others
+    by SITE_PREFERENCE, one page per site."""
+    with _connect() as conn:
+        own = conn.execute("SELECT site, url FROM listings WHERE id = ?", (listing_id,)).fetchone()
+        if own is None:
+            return []
+        others = [dict(r) for r in conn.execute(
+            "SELECT site, url FROM listing_links WHERE listing_id = ? ORDER BY rowid DESC", (listing_id,))]
+    links, seen = [{"site": own["site"], "url": own["url"]}], {own["site"]}
+    for o in sorted(others, key=lambda o: site_rank(o["site"])):  # stable: the newest page per site
+        if o["site"] not in seen:
+            seen.add(o["site"])
+            links.append(o)
+    return links
+
+
+def linked_urls() -> set[str]:
+    """Pages known to be a tracked home's copy on another site; searches don't load them again."""
+    with _connect() as conn:
+        return {r[0] for r in conn.execute("SELECT url FROM listing_links")}
 
 
 def tracked_mls_numbers() -> set[str]:

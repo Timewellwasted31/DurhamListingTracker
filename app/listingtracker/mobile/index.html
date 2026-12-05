@@ -437,6 +437,10 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
   text-decoration: none;
   margin-top: 20px;
 }
+button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600; cursor: pointer; }
+.site-links .detail-link { margin-top: 10px; }
+.detail-link[hidden], .site-links[hidden] { display: none; }
+.site-links-title { font-size: 13px; color: var(--text2); text-align: center; margin-top: 20px; }
 
 /* ---------- Comparable cards ---------- */
 .comp-card {
@@ -1925,7 +1929,7 @@ function renderDetail() {
       ${forecastHtml}
       ${historyHtml}
 
-      <a class="detail-link" href="${escHtml(d.url)}" target="_blank" rel="noopener" onclick="return openSite(event, this.href)">View on ${escHtml(d.site)}</a>
+      ${siteLinksHtml(d)}
     </div>`;
 
   renderTabs();
@@ -2859,6 +2863,14 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 // "View on Strata": the Android app opens the site with the computer's sign-in for it, so the
 // site shows what it shows members. An older app, or a plain browser, just follows the link.
 let openingSite = false;
+// "View on condos.ca", or, when the home is on several sites, a button that shows a choice of them
+function siteLinksHtml(d) {
+  const links = d.links && d.links.length > 1 ? d.links : [{ site: d.site, url: d.url }];
+  const link = l => `<a class="detail-link" href="${escHtml(l.url)}" target="_blank" rel="noopener" onclick="return openSite(event, this.href)">View on ${escHtml(l.site)}</a>`;
+  if (links.length === 1) return link(links[0]);
+  return `<button class="detail-link" onclick="this.hidden = true; this.nextElementSibling.hidden = false">View on a site &#9662;</button>
+    <div class="site-links" hidden><div class="site-links-title">This home is on ${links.length} sites</div>${links.map(link).join('')}</div>`;
+}
 function openSite(ev, url) {
   if (!(window.AndroidApp && typeof AndroidApp.openSite === 'function')) return true;
   ev.preventDefault();

@@ -321,9 +321,17 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         "affordability": None if _private_finances(role) else _affordability(snap, *_buyer(), lst.city),
         "building_sales": building,
         "images": [img["url"] for img in get_listing_images(listing_id)],
+        "links": _links(listing_id),
         "peer_stats": peers,
         "tabs": tabs,
     })
+
+
+def _links(listing_id: int) -> Optional[list]:
+    """The sites the home is on, its tracked page first, when there's more than one."""
+    from listingtracker.db import listing_links
+    links = listing_links(listing_id)
+    return links if len(links) > 1 else None
 
 
 def _tabs(lst, snap, prices, estimate=None, building=None) -> dict:

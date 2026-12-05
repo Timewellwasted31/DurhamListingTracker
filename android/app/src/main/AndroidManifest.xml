@@ -65,6 +65,12 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- A listing on its site, above the listings: its bar always leads back to them -->
+        <activity
+            android:name=".SiteActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <receiver
             android:name=".InstallResultReceiver"
             android:exported="false" />

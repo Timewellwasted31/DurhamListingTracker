@@ -1917,8 +1917,10 @@ class MainWindow(QMainWindow):
         normalized = list(dict.fromkeys(normalize_url(u) for u in discovered_urls))
         existing_urls = {listing.url for listing in get_all_listings(active_only=False)}
         # Pages lately found not to be homes for sale (rented units, lots) aren't loaded again
-        from listingtracker.db import passed_over
+        from listingtracker.db import passed_over, linked_urls
         existing_urls |= passed_over()
+        # nor are a tracked home's copies on other sites, already known to be that home
+        existing_urls |= linked_urls()
         new_urls = [u for u in normalized if u not in existing_urls]
 
         new_listings = []

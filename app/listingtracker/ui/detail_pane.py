@@ -2280,8 +2280,20 @@ class DetailPane(QWidget):
             self.notes_saved.emit(self._listing.id, self.notes_edit.toPlainText())
 
     def _open_browser(self):
-        if self._listing:
+        """The listing's page; when the home is on several sites, a menu of them to pick from."""
+        if not self._listing:
+            return
+        from PySide6.QtWidgets import QMenu
+        from listingtracker.db import listing_links
+        links = listing_links(self._listing.id)
+        if len(links) < 2:
             self.open_in_browser.emit(self._listing.url)
+            return
+        menu = QMenu(self)
+        for link in links:
+            action = menu.addAction(f"View on {link['site']}")
+            action.triggered.connect(lambda _=False, url=link["url"]: self.open_in_browser.emit(url))
+        menu.exec(self.open_btn.mapToGlobal(self.open_btn.rect().bottomLeft()))
 
     def _request_research(self):
         if self._listing:

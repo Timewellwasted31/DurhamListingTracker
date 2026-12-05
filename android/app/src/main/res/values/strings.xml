@@ -118,4 +118,10 @@
     <string name="role_peer">PEER</string>
     <string name="role_admin">ADMIN</string>
     <string name="all_computers">All computers</string>
+    <string name="site_back_to_listings">‹ Listings</string>
+    <string name="site_open_in_browser">Open in the phone\'s browser</string>
+    <string name="site_signed_in">Signed in with the computer\'s account</string>
+    <string name="site_computer_not_signed_in">The computer isn\'t signed in here (Profile › Edit › Site Sign-ins)</string>
+    <string name="site_sign_in_failed">The computer\'s sign-in couldn\'t be used</string>
+    <string name="site_no_app">No app on this phone opens that</string>
 </resources>

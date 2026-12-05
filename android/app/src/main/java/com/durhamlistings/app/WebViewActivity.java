@@ -11,7 +11,6 @@ import android.widget.Toast;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.view.KeyEvent;
-import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
@@ -26,20 +25,12 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
-import androidx.webkit.ScriptHandler;
-import androidx.webkit.WebViewCompat;
-import androidx.webkit.WebViewFeature;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.Map;
 
 public class WebViewActivity extends AppCompatActivity {
 
@@ -55,10 +46,6 @@ public class WebViewActivity extends AppCompatActivity {
     // to that one entry only: the app never asks to read the contacts.
     private final ActivityResultLauncher<Intent> contactPicker =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), this::onContactPicked);
-
-    // Scripts that put the computer's site sign-ins in place, by site origin
-    private final Map<String, String> signInScripts = new HashMap<>();
-    private final Map<String, ScriptHandler> signInHandlers = new HashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -116,14 +103,6 @@ public class WebViewActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 pageUrl = url == null ? "" : url;
                 swipeRefresh.setRefreshing(false);
-                // Older WebViews can't run a script before the site's own: put the sign-in in
-                // place once the page has loaded, then load it again
-                String script = signInScripts.get(originOf(pageUrl));
-                if (script != null && !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    view.evaluateJavascript(script, applied -> {
-                        if ("true".equals(applied)) view.reload();
-                    });
-                }
             }
 
             @Override
@@ -166,22 +145,16 @@ public class WebViewActivity extends AppCompatActivity {
             return pageUrl.startsWith(serverUrl + "/") ? ConnectionProblems.network(WebViewActivity.this) : "";
         }
 
-        /** Open a listing on its site, first putting in place the computer's sign-in for that site
-         *  (from /api/site-sign-in; empty when there is none), so it opens signed in. */
+        /** Open a listing on its site, in a screen of its own above the listings (SiteActivity),
+         *  with the computer's sign-in for that site (from /api/site-sign-in; "{}" when the
+         *  computer isn't signed in there) put in place first, so it opens signed in. */
         @JavascriptInterface
         public void openSite(String url, String signIn) {
             runOnUiThread(() -> {
                 if (!fromServerPage()) return;
                 Uri uri = Uri.parse(url == null ? "" : url);
-                String host = uri.getHost();
-                if (!("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) || host == null) return;
-                try {
-                    if (signIn != null && !signIn.isEmpty()) useSignIn(host.toLowerCase(), new JSONObject(signIn));
-                } catch (Exception e) {
-                    ConnectionProblems.add(WebViewActivity.this, serverUrl, "sign-in",
-                            "the site sign-in couldn't be used: " + e.getClass().getSimpleName(), -1, null);
-                }
-                webView.loadUrl(url);
+                if (!("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) || uri.getHost() == null) return;
+                SiteActivity.open(WebViewActivity.this, url, signIn);
             });
         }
 
@@ -302,75 +275,6 @@ public class WebViewActivity extends AppCompatActivity {
                 });
             });
         }
-    }
-
-    /** Put a site sign-in in place: its cookies, and its page storage, which a script written
-     *  into each of the site's pages before the site's own scripts restores. Each sign-in the
-     *  computer sends is restored only once, so a sign-in the site renews on the phone is kept.
-     *  Nothing is used unless the listing is on that site. */
-    private void useSignIn(String host, JSONObject signIn) throws Exception {
-        JSONArray domains = signIn.optJSONArray("domains");
-        if (domains == null || !onDomains(host, domains)) return;
-
-        CookieManager cookies = CookieManager.getInstance();
-        JSONArray list = signIn.optJSONArray("cookies");
-        long now = System.currentTimeMillis() / 1000;
-        for (int i = 0; list != null && i < list.length(); i++) {
-            JSONObject c = list.getJSONObject(i);
-            String domain = c.optString("domain", "");
-            String bare = domain.startsWith(".") ? domain.substring(1) : domain;
-            if (bare.isEmpty() || !onDomains(bare.toLowerCase(), domains)) continue;
-            StringBuilder cookie = new StringBuilder(c.getString("name")).append('=').append(c.optString("value", ""));
-            if (domain.startsWith(".")) cookie.append("; Domain=").append(domain);
-            cookie.append("; Path=").append(c.optString("path", "/"));
-            double expires = c.optDouble("expires", -1);
-            if (expires > 0) {
-                if (expires <= now) continue;
-                cookie.append("; Max-Age=").append((long) expires - now);
-            }
-            if (c.optBoolean("secure")) cookie.append("; Secure");
-            if (c.optBoolean("httpOnly")) cookie.append("; HttpOnly");
-            String sameSite = c.optString("sameSite", "");
-            if (!sameSite.isEmpty() && !"null".equals(sameSite)) cookie.append("; SameSite=").append(sameSite);
-            cookies.setCookie("https://" + bare + "/", cookie.toString());
-        }
-        cookies.flush();
-
-        JSONObject storage = signIn.optJSONObject("storage");
-        for (Iterator<String> it = storage == null ? null : storage.keys(); it != null && it.hasNext(); ) {
-            String origin = it.next();
-            Uri o = Uri.parse(origin);
-            if (!"https".equals(o.getScheme()) || o.getHost() == null
-                    || !onDomains(o.getHost().toLowerCase(), domains)) continue;
-            String data = storage.getJSONObject(origin).toString();
-            String script = "(function(){try{var s=window.localStorage,v='" + Integer.toHexString(data.hashCode())
-                    + "';if(s.getItem('dlt-sign-in')===v)return false;var d=" + data
-                    + ";for(var k in d)s.setItem(k,d[k]);s.setItem('dlt-sign-in',v);return true;}"
-                    + "catch(e){return false;}})();";
-            origin = originOf(origin);
-            signInScripts.put(origin, script);
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                ScriptHandler old = signInHandlers.remove(origin);
-                if (old != null) old.remove();
-                signInHandlers.put(origin, WebViewCompat.addDocumentStartJavaScript(
-                        webView, script, Collections.singleton(origin)));
-            }
-        }
-    }
-
-    private static boolean onDomains(String host, JSONArray domains) {
-        for (int i = 0; i < domains.length(); i++) {
-            String d = domains.optString(i, "").toLowerCase();
-            if (!d.isEmpty() && (host.equals(d) || host.endsWith("." + d))) return true;
-        }
-        return false;
-    }
-
-    /** "https://strata.ca" for any page on it. */
-    private static String originOf(String url) {
-        Uri u = Uri.parse(url == null ? "" : url);
-        if (u.getScheme() == null || u.getHost() == null) return "";
-        return u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
     }
 
     /** The bridge is only honoured while the paired server's own page is showing. */

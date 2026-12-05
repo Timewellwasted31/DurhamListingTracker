@@ -20,6 +20,8 @@ from listingtracker.db import (
     delete_listing,
     pass_over,
     listings_with_mls,
+    add_listing_link,
+    move_listing_links,
     replaceable,
     site_rank,
     tracked_mls_numbers,
@@ -300,14 +302,17 @@ def fetch_listing(
         if parsed.get("mls_number") and prev is None:
             others = listings_with_mls(parsed["mls_number"], other_than=listing.id)
             if any(site_rank(o["site"]) <= site_rank(listing.site) for o in others):
+                kept = min(others, key=lambda o: site_rank(o["site"]))
                 logger.info("%s is MLS %s, already tracked from %s; not added twice", listing.url,
-                            parsed["mls_number"], min(others, key=lambda o: site_rank(o["site"]))["site"])
+                            parsed["mls_number"], kept["site"])
                 delete_listing(listing.id)
+                add_listing_link(kept["id"], listing.site, listing.url)  # "View on" offers it
                 return None, []
             for o in others:
                 if replaceable(o):
                     logger.info("%s is MLS %s; it replaces the copy just found on %s",
                                 listing.url, parsed["mls_number"], o["site"])
+                    move_listing_links(o["id"], listing.id)
                     delete_listing(o["id"])
 
         if parsed.get("address"):
