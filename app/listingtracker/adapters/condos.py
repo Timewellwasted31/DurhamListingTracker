@@ -127,7 +127,35 @@ class CondosAdapter(SiteAdapter):
             errors.append(f"parse failed for condos.ca: {field_name}")
         return "" if field_name else None
 
+    @staticmethod
+    def _header_status(html: str) -> Optional[str]:
+        """The status the listing's own header shows, just above its title: the asking price while
+        it's for sale, 'Sold Conditional', or 'Sold for $…' (the page's data still says Active then,
+        and the similar homes further down have headers of their own)."""
+        title = re.search(r'<h2[^>]*class="[^"]*styles___Title', html)
+        if not title:
+            return None
+        block = html[max(0, title.start() - 800):title.start()]
+        block = block[block.rfind("styles___Listing-"):] if "styles___Listing-" in block else block[-300:]
+        text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", block.split(">", 1)[-1])).strip().lower()
+        if not text:
+            return None
+        if text.startswith("sold conditional") or text.startswith("conditionally sold"):
+            return Status.SOLD_CONDITIONAL.value
+        if text.startswith("sold"):
+            return Status.SOLD.value
+        for word, status in (("terminated", Status.TERMINATED), ("expired", Status.EXPIRED),
+                             ("suspended", Status.DELISTED)):
+            if text.startswith(word):
+                return status.value
+        if text.startswith("$"):
+            return Status.FOR_SALE.value
+        return None
+
     def _extract_status(self, html: str, errors: list) -> str:
+        shown = self._header_status(html)
+        if shown:
+            return shown
         m = re.search(r'"listing[_-]?status"\s*:\s*"([^"]+)"', html, re.IGNORECASE)
         if m:
             return Status.normalize(m.group(1)).value

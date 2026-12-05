@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import re
+from collections import Counter
 import logging
 import urllib.request
 from pathlib import Path
@@ -12,6 +14,23 @@ from listingtracker.paths import IMAGE_CACHE_DIR, HTML_CACHE_DIR
 from listingtracker.db import get_listing_images, update_image_local_path
 
 logger = logging.getLogger(__name__)
+
+_MLS_IN_PHOTO = re.compile(r"IMG-([A-Z]\d{6,9})", re.IGNORECASE)
+
+
+def own_pictures(urls: list[str], mls: Optional[str]) -> list[str]:
+    """A listing page's photos without those of other homes on it. Board photos carry their
+    listing's MLS number (IMG-E13835306_…); condos.ca shows one photo of each similar home beside
+    the listing's own. Photos with the listing's number are kept, or, when none has it (a home
+    listed again keeps its earlier listing's photos), the number most of them carry; photos
+    without a number (the building's) stay."""
+    tags = [m.group(1).upper() if (m := _MLS_IN_PHOTO.search(u)) else None for u in urls]
+    numbered = [t for t in tags if t]
+    if not numbered:
+        return list(urls)
+    own = (mls or "").upper()
+    keep = own if own in numbered else Counter(numbered).most_common(1)[0][0]
+    return [u for u, t in zip(urls, tags) if t in (None, keep)]
 
 MAX_IMAGES_PER_LISTING = 20
 DOWNLOAD_TIMEOUT = 15

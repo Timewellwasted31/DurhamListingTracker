@@ -1,5 +1,5 @@
 #define MyAppName "Durham Listing Tracker"
-#define MyAppVersion "2.25.0"
+#define MyAppVersion "2.25.1"
 #define MyAppExeName "DurhamListingTracker.exe"
 
 [Setup]

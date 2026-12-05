@@ -56,7 +56,8 @@ def test_refresh_fills_each_kind_of_data_a_page_has(env):
     full = env("https://example.com/1", "photos history sales")
     bare = env("https://example.com/2", "nothing")
     assert savedpages.refresh() == {"price history": 1, "earlier sales": 1, "photos": 1, "area sales": 0,
-                                    "fee inclusions": 0}
+                                    "fee inclusions": 0, "statuses": 0,
+                                    "other homes' photos removed": 0}
     assert len(db.get_listing_images(full)) == 2
     assert db.get_price_histories(full)[full][0] == "2026-06-01"
     assert db.get_past_sales() == {full: [("2015-05-11", 338800.0)]}
@@ -73,7 +74,8 @@ def test_refresh_runs_once_per_version(env, monkeypatch):
     env("https://example.com/1", "photos")
     assert savedpages.refresh()["photos"] == 1
     assert savedpages.refresh() == {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0,
-                                    "fee inclusions": 0}
+                                    "fee inclusions": 0, "statuses": 0,
+                                    "other homes' photos removed": 0}
     monkeypatch.setattr(savedpages, "PAGE_DATA_VERSION", savedpages.PAGE_DATA_VERSION + 1)
     env("https://example.com/2", "photos")
     assert savedpages.refresh()["photos"] == 1  # a new version reads every page again

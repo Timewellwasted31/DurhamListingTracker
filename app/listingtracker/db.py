@@ -563,6 +563,13 @@ def get_latest_snapshot(listing_id: int) -> Optional[Snapshot]:
         return _row_to_snapshot(row) if row else None
 
 
+def set_snapshot_status(snapshot_id: int, status: str) -> None:
+    """Correct a check's status, when its saved page is read better than it was then."""
+    with _connect() as conn:
+        conn.execute("UPDATE snapshots SET status = ? WHERE id = ?", (status, snapshot_id))
+        conn.commit()
+
+
 def get_all_latest_snapshots() -> dict[int, Snapshot]:
     """Return {listing_id: latest_snapshot} for all listings in one query."""
     with _connect() as conn:
@@ -943,9 +950,13 @@ def _row_to_listing(row: sqlite3.Row) -> Listing:
 
 
 def save_listing_images(listing_id: int, urls: list[str], source: str = "") -> None:
+    """Save a listing's photos; ones of other homes shown on its page are left out (own_pictures)."""
+    from listingtracker.images import own_pictures
     if not urls:
         return
     with _connect() as conn:
+        row = conn.execute("SELECT mls_number FROM listings WHERE id = ?", (listing_id,)).fetchone()
+        urls = own_pictures(urls, row[0] if row else None)
         for i, url in enumerate(urls):
             conn.execute(
                 "INSERT OR IGNORE INTO listing_images "
@@ -953,6 +964,24 @@ def save_listing_images(listing_id: int, urls: list[str], source: str = "") -> N
                 (listing_id, url, source, i),
             )
         conn.commit()
+
+
+def drop_other_homes_pictures() -> int:
+    """Remove stored photos of other homes (see own_pictures); returns how many."""
+    from listingtracker.images import own_pictures
+    with _connect() as conn:
+        by_listing: dict[int, tuple[Optional[str], list]] = {}
+        for lid, mls, img_id, url in conn.execute(
+                "SELECT l.id, l.mls_number, i.id, i.url FROM listing_images i "
+                "JOIN listings l ON l.id = i.listing_id ORDER BY i.position"):
+            by_listing.setdefault(lid, (mls, []))[1].append((img_id, url))
+        gone = []
+        for mls, imgs in by_listing.values():
+            kept = set(own_pictures([u for _, u in imgs], mls))
+            gone += [img_id for img_id, u in imgs if u not in kept]
+        conn.executemany("DELETE FROM listing_images WHERE id = ?", [(i,) for i in gone])
+        conn.commit()
+    return len(gone)
 
 
 def get_listing_images(listing_id: int) -> list[dict]:
