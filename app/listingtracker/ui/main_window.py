@@ -36,7 +36,7 @@ from listingtracker.finance import (
 )
 from listingtracker.fetcher import get_adapter_for_url, fetch_all, search_and_discover, enrich_listing
 from listingtracker.diffing import diff_snapshots, sort_changes
-from listingtracker import lastcheck
+from listingtracker import lastcheck, listingplaces, utilitycosts
 from listingtracker.profiles import (
     BuyerProfile, save_profile, load_profile, list_profiles,
     delete_profile, get_active_profile_name, set_active_profile_name,
@@ -1132,6 +1132,8 @@ class MainWindow(QMainWindow):
         self._listings_cache = get_all_listings(active_only=False)
         self._listing_snapshots = get_all_latest_snapshots()
         _, self._last_changes = lastcheck.load()
+        # Where each listing is, looked up once in the background, for how near comparables are
+        listingplaces.locate_soon([lst for lst in self._listings_cache if lst.active])
         needs_update = []
         for listing in self._listings_cache:
             resolved = resolve_city(listing.city, listing.url)
@@ -1166,16 +1168,17 @@ class MainWindow(QMainWindow):
             mcc = 0.0
             vscore = 0.0
             if profile and snap and snap.list_price:
+                home_cfg = utilitycosts.cfg_for(cfg, snap, listing.city)  # with its own utilities
                 mcc = monthly_carrying_cost(
                     snap.list_price, snap.maintenance_fee or 0,
-                    snap.taxes_annual or 0, snap.fee_includes or "", cfg
+                    snap.taxes_annual or 0, snap.fee_includes or "", home_cfg
                 )
                 fpsf = fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max)
                 listing_class = classify_listing(snap.list_price, mcc, fpsf, profile)
                 vm = compute_value_metrics(
                     snap.list_price, snap.maintenance_fee, snap.taxes_annual,
                     snap.fee_includes or "", snap.sqft_min, snap.sqft_max,
-                    snap.beds, cfg,
+                    snap.beds, home_cfg,
                 )
                 vscore = vm.score or 0.0
 
@@ -2005,7 +2008,7 @@ class MainWindow(QMainWindow):
                 fpsf = fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max)
                 mcc = monthly_carrying_cost(
                     snap.list_price or 0, snap.maintenance_fee or 0,
-                    snap.taxes_annual or 0, fee_includes, cfg
+                    snap.taxes_annual or 0, fee_includes, utilitycosts.cfg_for(cfg, snap, listing.city)
                 ) if snap.list_price else ""
                 q = qualifies(
                     snap.list_price or 0, snap.maintenance_fee or 0,

@@ -575,6 +575,13 @@ class DetailPane(QWidget):
         self.commute_label.setText(text)
         self.commute_label.setVisible(True)
 
+    def _listing_cfg(self) -> FinanceConfig:
+        """The finance settings with the shown home's utilities (what its fee doesn't cover, at
+        its city's averages) in its monthly costs."""
+        from listingtracker import utilitycosts
+        snap = self._snapshots[-1] if self._snapshots else None
+        return utilitycosts.cfg_for(self._finance_cfg, snap, self._listing.city if self._listing else "")
+
     def set_finance_config(self, cfg: FinanceConfig):
         self._finance_cfg = cfg
         if self._listing and self._snapshots:
@@ -706,7 +713,7 @@ class DetailPane(QWidget):
             self.notes_edit.setPlainText(listing.user_notes or "")
             return
 
-        cfg = self._finance_cfg
+        cfg = self._listing_cfg()
         fee_includes = snap.fee_includes or ""
 
         # Qualification badge + deal-breaker check
@@ -918,6 +925,13 @@ class DetailPane(QWidget):
 
         layout.addLayout(grid)
 
+        from listingtracker import utilitycosts
+        cost_lbl = QLabel("Utilities you'd pay: " + utilitycosts.describe(
+            utilitycosts.estimate(snap, self._listing.city if self._listing else "")))
+        cost_lbl.setStyleSheet("color: #ddd; font-size: 12px; margin-top: 8px;")
+        cost_lbl.setWordWrap(True)
+        layout.addWidget(cost_lbl)
+
         if fee_includes:
             sep = QFrame()
             sep.setFrameShape(QFrame.Shape.HLine)
@@ -955,7 +969,7 @@ class DetailPane(QWidget):
         # Monthly budget analysis
         if self._profile and self._profile.monthly_allin_target > 0 and snap.list_price:
             budget_target = self._profile.monthly_allin_target
-            cfg = self._finance_cfg
+            cfg = self._listing_cfg()
             mcc = monthly_carrying_cost(
                 snap.list_price, snap.maintenance_fee or 0,
                 snap.taxes_annual or 0, fee_includes, cfg
@@ -1036,7 +1050,7 @@ class DetailPane(QWidget):
         layout = QVBoxLayout(w)
         layout.setContentsMargins(4, 4, 4, 4)
 
-        cfg = self._finance_cfg
+        cfg = self._listing_cfg()
         vm = compute_value_metrics(
             snap.list_price, snap.maintenance_fee, snap.taxes_annual,
             fee_includes, snap.sqft_min, snap.sqft_max, snap.beds, cfg,
@@ -1131,7 +1145,7 @@ class DetailPane(QWidget):
         layout = QVBoxLayout(w)
         layout.setContentsMargins(4, 4, 4, 4)
 
-        cfg = self._finance_cfg
+        cfg = self._listing_cfg()
         dom = self._prices.days_on_market
         price = snap.list_price
         sqft = snap.sqft_max or snap.sqft_min or 0
@@ -1369,7 +1383,7 @@ class DetailPane(QWidget):
         self._recalc_offer()
 
     def _sync_dp_range(self, offer: int):
-        cfg = self._finance_cfg
+        cfg = self._listing_cfg()
         min_dp = int(down_payment_required(offer))
         max_dp = int(min(cfg.down_payment_available, offer * 0.99))
         if max_dp < min_dp:
@@ -1435,7 +1449,7 @@ class DetailPane(QWidget):
         price = self._offer_list_price
         snap = self._offer_snap
         fee_includes = self._offer_fee_includes
-        cfg = self._finance_cfg
+        cfg = self._listing_cfg()
 
         pct = offer / price * 100 if price > 0 else 0
         self._offer_display.setText(f"${offer:,}")
@@ -1507,6 +1521,7 @@ class DetailPane(QWidget):
             fin_rows.append(("CMHC Insurance", f"${scenario['cmhc_insurance']:,.0f}"))
         fin_rows += [
             ("Monthly P+I", f"${scenario['monthly_pi']:,.0f}"),
+            ("Utilities (est.)", f"${scenario['monthly_utilities']:,.0f}"),
             ("Monthly Total", f"${scenario['monthly_total']:,.0f}"),
         ]
 

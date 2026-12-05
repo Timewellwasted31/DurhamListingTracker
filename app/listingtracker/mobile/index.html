@@ -1958,7 +1958,9 @@ function renderTabs() {
   const t = d.tabs || {};
   switch (detailTab) {
     case 'highlights': body.innerHTML = pairGrid(t.highlights); break;
-    case 'utilities': body.innerHTML = pairGrid(t.utilities) + (t.fee_includes
+    case 'utilities': body.innerHTML = pairGrid(t.utilities)
+      + (t.utility_costs ? `<div class="afford-note" style="color:var(--text)">Utilities you'd pay: ${escHtml(t.utility_costs)}</div>` : '')
+      + (t.fee_includes
       ? `<div class="afford-note">Fee includes: ${escHtml(t.fee_includes)}</div>` : ''); break;
     case 'budget': body.innerHTML = pairGrid(t.budget) + renderBudgetTarget(t.budget_target)
       + renderAffordability(d.affordability) + '<div id="offerSuggestions"></div>';
@@ -2088,6 +2090,7 @@ function offerFiguresHtml(f) {
       ${row('Mortgage', money(f.mortgage))}
       ${f.cmhc > 0 ? row('CMHC Insurance', money(f.cmhc)) : ''}
       ${row('Monthly P+I', money(f.monthly_pi))}
+      ${f.monthly_utilities != null ? row('Utilities (est.)', money(f.monthly_utilities)) : ''}
       ${row('Monthly Total', money(f.monthly_total), 'total')}
     </table>
     <table class="fig-table">
@@ -2477,7 +2480,7 @@ function renderAffordability(a) {
     <div class="info-grid" style="margin-top:8px">${items.map(([label, value]) => `
       <div class="info-item"><div class="info-label">${label}</div><div class="info-value">${value}</div></div>`).join('')}
     </div>
-    <div class="afford-note">${more}${vsTarget}Monthly all-in is mortgage, taxes, fees, insurance, heat and hydro${a.profile ? `, using the &ldquo;${escHtml(a.profile)}&rdquo; profile on your computer` : ''}.</div>`;
+    <div class="afford-note">${more}${vsTarget}Monthly all-in is mortgage, taxes, fees, insurance, and the hydro, heat and water the fee doesn't cover (city averages)${a.profile ? `, using the &ldquo;${escHtml(a.profile)}&rdquo; profile on your computer` : ''}.</div>`;
 }
 
 // What other units in the building sold for (strata.ca, read by the computer), newest first.

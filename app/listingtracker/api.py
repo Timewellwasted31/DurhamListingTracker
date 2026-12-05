@@ -177,7 +177,7 @@ def list_listings(role: str = Depends(verify_api_key)):
         est = None if bought else purchaseprice.estimate(purchaseprice.home_for(lst, snap, guesser), pool)
         card = _summary(lst, snap, images.get(lst.id), bought, est,
                         own_sale(sales.get(lst.id, []), list_dates.get(lst.id), snap.status) if snap else None)
-        money = _money(snap, cfg)
+        money = _money(snap, cfg, lst.city)
         if _private_finances(role):
             money = {"pos": money.get("pos")}
         card.update(_compact(money))
@@ -210,13 +210,16 @@ def _buyer_summary(cfg, profile) -> dict:
     })
 
 
-def _money(snap, cfg) -> dict:
-    """Whether the buyer qualifies at the asking price, and the monthly all-in cost."""
+def _money(snap, cfg, city: str = "") -> dict:
+    """Whether the buyer qualifies at the asking price, and the monthly all-in cost (with the
+    utilities the fee doesn't cover, at the city's averages)."""
     from listingtracker.finance import monthly_carrying_cost, qualifies
     from listingtracker.lastcheck import can_buy
+    from listingtracker.utilitycosts import cfg_for
 
     if not snap or not snap.list_price:
         return {}
+    cfg = cfg_for(cfg, snap, city)
     args = (snap.list_price, snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg)
     return {
         # A sold home can't be bought, so it neither qualifies nor fails to
@@ -226,14 +229,14 @@ def _money(snap, cfg) -> dict:
     }
 
 
-def _affordability(snap, cfg, profile) -> dict | None:
+def _affordability(snap, cfg, profile, city: str = "") -> dict | None:
     """The phone's version of the desktop's qualification badge and budget figures."""
     from listingtracker.finance import max_qualifying_price
     from listingtracker.search import check_deal_breakers
 
     if not snap:
         return None
-    out = _money(snap, cfg)
+    out = _money(snap, cfg, city)
     if cfg.annual_income > 0:
         out["max_price"] = round(max_qualifying_price(
             snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg), -3)
@@ -311,7 +314,7 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         "bought": list(prices.bought) if prices.bought else None,
         "sold": list(prices.sold) if prices.sold else None,
         "bought_estimate": estimate.to_dict() if estimate else None,
-        "affordability": None if _private_finances(role) else _affordability(snap, *_buyer()),
+        "affordability": None if _private_finances(role) else _affordability(snap, *_buyer(), lst.city),
         "building_sales": building,
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "peer_stats": peers,
@@ -323,15 +326,18 @@ def _tabs(lst, snap, prices, estimate=None, building=None) -> dict:
     """What the desktop's listing tabs show (see detailtabs), for the phone's tabs. prices: the
     listing's price summary (pricehistory.summarize); estimate: what the seller likely paid, when
     the sale isn't known; building: its building's sales (buildingsales.summary_for)."""
-    from listingtracker import comparables, detailtabs
+    from listingtracker import comparables, detailtabs, utilitycosts
     from listingtracker.db import get_peer_stats
 
     dom = prices.days_on_market
     cfg, profile = _buyer()
+    utilities = utilitycosts.estimate(snap, lst.city)
+    cfg = utilitycosts.cfg_for(cfg, snap, lst.city)
     tabs = {
         "highlights": detailtabs.highlights(snap, dom),
         "utilities": detailtabs.utilities(snap),
         "fee_includes": detailtabs.clean_field(snap.fee_includes) if snap.fee_includes else None,
+        "utility_costs": utilitycosts.describe(utilities),
         "budget": detailtabs.budget(snap),
         "budget_target": detailtabs.budget_target(
             snap, cfg, profile.monthly_allin_target if profile else 0),
@@ -363,13 +369,16 @@ def offer_figures(listing_id: int, offer: float, down: float = 0, rate: Optional
     """The Offer tab's figures for an offer price and down payment, at each of the buyer's
     mortgage rates, the picked one (by its place in the list) in full."""
     from listingtracker import detailtabs
-    from listingtracker.db import get_latest_snapshot
+    from listingtracker.db import get_latest_snapshot, get_listing_by_id
+    from listingtracker.utilitycosts import cfg_for
 
     snap = get_latest_snapshot(listing_id)
     if not snap or not snap.list_price:
         raise HTTPException(status_code=404, detail="No price for this listing")
     offer = max(snap.list_price * 0.5, min(offer, snap.list_price * 1.5))
     cfg, profile = _buyer()
+    lst = get_listing_by_id(listing_id)
+    cfg = cfg_for(cfg, snap, lst.city if lst else "")
     return detailtabs.offer_figures(snap, offer, down, cfg, _rates(cfg, profile), rate)
 
 

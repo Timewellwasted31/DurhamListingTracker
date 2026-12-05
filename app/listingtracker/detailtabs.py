@@ -408,9 +408,122 @@ def offer_factors(price: float, dom: Optional[int], peer_stats: Optional[dict], 
             factors.append(_factor(label, "bad", -cost))
             pct -= cost
 
+    # An alike home nearby for far less: offer what it asks, plus what's better here
+    anchor = comparable_anchor(price, snap, comps or [])
+    if anchor:
+        anchor_pct = anchor["value"] / price * 100
+        effect = min(0.0, anchor_pct - pct)
+        text = anchor["text"] + (": the suggestion comes down to that" if effect
+                                 else "; the suggestion is already below that")
+        factors.append(_factor(text, "good", effect))
+        pct = min(pct, anchor_pct)
+
     pct = max(70.0, min(pct, 100.0))
     # To the nearest $1000, but never over the asking price ($399,888 stays $399,000)
     return min(round(int(price * pct / 100) / 1000) * 1000, int(price // 1000 * 1000)), factors
+
+
+ALIKE_SQFT = 0.15    # an alike home is within this share of the floor area
+FAR_LESS = 0.05      # and asks at least this much less
+RUNNING_YEARS = 10   # a difference in monthly running costs counts for this long
+FEATURES = (("parking", "parking", 20_000), ("locker", "a locker", 5_000), ("balcony", "a balcony", 7_500))
+NEARBY = {"building": "in this building", "street": "on this street"}
+
+
+def _has(value: Optional[str]) -> Optional[bool]:
+    """Whether a listing has parking, a locker or a balcony; None when it doesn't say."""
+    if not value or not str(value).strip():
+        return None
+    return str(value).strip().lower() not in ("none", "no", "0", "n/a", "nil")
+
+
+def _running(snap: Snapshot, city: str) -> tuple[Optional[float], Optional[float], float]:
+    """(fee, taxes a month, utilities the owner pays a month)."""
+    from listingtracker import utilitycosts
+    return (snap.maintenance_fee, snap.taxes_annual / 12 if snap.taxes_annual else None,
+            utilitycosts.estimate(snap, city)["total"])
+
+
+def _alike(snap: Snapshot, comp: dict) -> bool:
+    """The same number of bedrooms, within a bathroom, nearly the same size, and the same type
+    of home (a home in the same building is taken to be)."""
+    cs = comp["snap"]
+    if not snap.beds or cs.beds != snap.beds:
+        return False
+    if snap.baths and cs.baths and abs(cs.baths - snap.baths) > 1:
+        return False
+    here, there = snap.sqft_max or snap.sqft_min, cs.sqft_max or cs.sqft_min
+    if not here or not there or abs(there - here) > here * ALIKE_SQFT:
+        return False
+    if comp.get("nearby") != "building":
+        if not comp.get("group") or comp.get("group") != comp.get("this_group"):
+            return False
+    return True
+
+
+def home_differences(snap: Snapshot, other: Snapshot, city: str = "") -> list[tuple[str, int]]:
+    """What this home is worth over (+) or under (−) another alike one, item by item, as the
+    buyer would weigh it: floor area at half the other's price per sqft, bathrooms, parking, a
+    locker and a balcony, age, and monthly running costs (fee, taxes and utilities) over 10 years."""
+    out = []
+    base = other.list_price or 0
+    here, there = snap.sqft_max or snap.sqft_min, other.sqft_max or other.sqft_min
+    if here and there and abs(here - there) >= 25:
+        diff = here - there
+        out.append((f"{'bigger' if diff > 0 else 'smaller'} by {abs(diff):,} sqft",
+                    round(diff * base / there * 0.5)))
+    if snap.baths and other.baths and snap.baths != other.baths:
+        diff = snap.baths - other.baths
+        out.append((f"{abs(diff)} {'more' if diff > 0 else 'fewer'} bathroom{'s' if abs(diff) != 1 else ''}",
+                    round(diff * base * 0.025)))
+    for field, label, worth in FEATURES:
+        a, b = _has(getattr(snap, field)), _has(getattr(other, field))
+        if a is None or b is None or a == b:
+            continue
+        out.append((f"has {label} it lacks" if a else f"lacks the {label.replace('a ', '')} it has",
+                    worth if a else -worth))
+    if snap.year_built and other.year_built and abs(snap.year_built - other.year_built) >= 10:
+        decades = max(-3, min(3, int((snap.year_built - other.year_built) / 10)))
+        out.append((f"{abs(snap.year_built - other.year_built)} years {'newer' if decades > 0 else 'older'}",
+                    round(decades * base * 0.01)))
+    mine, theirs = _running(snap, city), _running(other, city)
+    monthly = sum(t - m for m, t in zip(mine, theirs) if m is not None and t is not None)
+    if abs(monthly) >= 20:
+        worth = max(-base * 0.10, min(base * 0.10, monthly * 12 * RUNNING_YEARS))
+        out.append((f"costs ${abs(monthly):,.0f}/mo {'less' if monthly > 0 else 'more'} to run "
+                    f"(fee, taxes and utilities, over {RUNNING_YEARS} years)", round(worth)))
+    return out
+
+
+def comparable_anchor(price: float, snap: Snapshot, comps: list[dict]) -> Optional[dict]:
+    """The alike home nearby (in the building, on the street or in the neighbourhood) asking far
+    less, and what this one is worth beside it: its asking price, plus what's better here and
+    less what's worse (home_differences). The lowest such value, as {"value", "text", "comp"}."""
+    best = None
+    for c in comps:
+        cs = c["snap"]
+        if not c.get("nearby") or not cs.list_price:
+            continue
+        if not price * 0.6 <= cs.list_price <= price * (1 - FAR_LESS) or not _alike(snap, c):
+            continue
+        diffs = home_differences(snap, cs, c.get("city") or "")
+        value = cs.list_price + sum(v for _, v in diffs)
+        if best is None or value < best["value"]:
+            best = {"value": value, "comp": c, "diffs": diffs}
+    if not best:
+        return None
+    c, cs = best["comp"], best["comp"]["snap"]
+    name = f"#{c['unit']}" if c.get("nearby") == "building" and c.get("unit") else c.get("address", "")
+    if c["nearby"] == "near" and c.get("distance_km") is not None:
+        where = f"{c['distance_km']:.1f} km away"
+    else:
+        where = NEARBY.get(c["nearby"], f"in {c.get('neighbourhood') or 'this neighbourhood'}")
+    diffs = "; ".join(f"{t} {signed_money(v)}" for t, v in best["diffs"])
+    best["text"] = (f"An alike home {where}, {name}, asks ${cs.list_price:,.0f} "
+                    f"({signed((cs.list_price - price) / price * 100)})"
+                    + (f". Against it, this one: {diffs}" if diffs else ", and this one is no better")
+                    + f". Worth about ${best['value']:,.0f} here")
+    return best
 
 
 def suggested_offer(price: float, dom: Optional[int], peer_stats: Optional[dict],
@@ -506,6 +619,7 @@ def _offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig
         "cmhc": scenario["cmhc_insurance"],
         "monthly_pi": scenario["monthly_pi"],
         "monthly_total": scenario["monthly_total"],
+        "monthly_utilities": scenario["monthly_utilities"],
         "total_interest": scenario["total_interest"],
         "max_qualifying": max_qualifying_price(snap.maintenance_fee or 0, snap.taxes_annual or 0,
                                                fee_includes, cfg),

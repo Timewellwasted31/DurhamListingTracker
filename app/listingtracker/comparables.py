@@ -216,11 +216,16 @@ def comparables_for(listing: Listing, snap: Snapshot, with_trends: bool = True) 
     from listingtracker import pricehistory
     from listingtracker.db import get_all_listings, get_all_latest_snapshots, get_snapshots_for_listing
 
+    from listingtracker import listingplaces, purchaseprice
+
     if not snap or not snap.list_price:
         return []
     all_listings = get_all_listings(active_only=True)
     by_id = {lst.id: lst for lst in all_listings}
     all_snapshots = get_all_latest_snapshots()
+    guesser = purchaseprice.type_guesser(all_listings, all_snapshots)
+    spots = listingplaces.spots()
+    this_group = purchaseprice.home_for(listing, snap, guesser).group
     market = pricehistory.market_pattern() if with_trends else None
     target = snap.list_price + PRICE_TOLERANCE
     out = []
@@ -235,6 +240,50 @@ def comparables_for(listing: Listing, snap: Snapshot, with_trends: bool = True) 
                 when = pricehistory.target_date(comp_snap.list_price, target, summary.forecast)
                 predicted = when.isoformat() if when else None
         out.append({"listing_id": listing_id, "address": comp.address, "city": comp.city,
+                    "unit": comp.unit, "neighbourhood": comp.neighbourhood,
+                    "nearby": nearby(listing, comp, spots),
+                    "distance_km": listingplaces.near(listing, comp, spots),
+                    "group": purchaseprice.home_for(comp, comp_snap, guesser).group, "this_group": this_group,
                     "similarity_score": score, "price_trend_pct_per_month": trend,
                     "predicted_target_date": predicted, "snap": comp_snap})
     return out
+
+
+_STREET_WORDS = {"street": "st", "drive": "dr", "road": "rd", "avenue": "ave", "crescent": "cres",
+                 "boulevard": "blvd", "court": "crt", "place": "pl", "trail": "trl", "lane": "ln",
+                 "north": "n", "south": "s", "east": "e", "west": "w", "circle": "cir", "square": "sq"}
+
+
+def _street(address: str) -> tuple[str, str]:
+    """(street number, street name) with the usual abbreviations: '221 Ormond Drive' -> ('221', 'ormond dr')."""
+    import re
+    words = re.findall(r"[a-z0-9]+", (address or "").lower())
+    if len(words) < 2 or not words[0].isdigit():
+        return "", ""
+    return words[0], " ".join(_STREET_WORDS.get(w, w) for w in words[1:])
+
+
+def nearby(a: Listing, b: Listing, spots: dict | None = None) -> str | None:
+    """How close two listings are: "building" (the same street address); "near" (within
+    listingplaces.NEAR_KM of each other on the map, when both spots are known, which also rules
+    out farther ones); else from their addresses, "street" or "neighbourhood"; or None."""
+    from listingtracker import listingplaces
+
+    if (a.city or "").lower() != (b.city or "").lower():
+        return None
+    (num_a, street_a), (num_b, street_b) = _street(a.address), _street(b.address)
+    if street_a and street_a == street_b and num_a == num_b:
+        return "building"
+    if spots:
+        km = listingplaces.near(a, b, spots)
+        if km is not None:
+            return "near" if km <= listingplaces.NEAR_KM else None
+    hood_a, hood_b = (a.neighbourhood or "").strip().lower(), (b.neighbourhood or "").strip().lower()
+    if street_a and street_a == street_b:
+        if num_a == num_b:
+            return "building"
+        if not (hood_a and hood_b and hood_a != hood_b):  # a long street can cross neighbourhoods
+            return "street"
+    if hood_a and hood_a == hood_b:
+        return "neighbourhood"
+    return None

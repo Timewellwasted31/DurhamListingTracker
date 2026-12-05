@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
 )
 
-from listingtracker import geo, amenities
+from listingtracker import geo, amenities, utilitycosts
 from listingtracker.amenities import CATEGORIES, DEFAULT_LAYERS, Amenity
 from listingtracker.models import Listing, Snapshot, Status
 from listingtracker.profiles import BuyerProfile
@@ -370,7 +370,7 @@ class MapOverview(QWidget):
             mcc = monthly_carrying_cost(
                 snap.list_price, snap.maintenance_fee or 0,
                 snap.taxes_annual or 0, snap.fee_includes or "",
-                self._finance_cfg,
+                utilitycosts.cfg_for(self._finance_cfg, snap, listing.city),
             )
             fpsf = fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max)
             lc = classify_listing(snap.list_price, mcc, fpsf, self._profile)

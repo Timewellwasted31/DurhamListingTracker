@@ -21,6 +21,9 @@ class FinanceConfig:
     hydro_estimate: float = 90
     insurance_estimate: float = 40
     first_time_buyer: bool = False
+    # The home's own utilities a month (utilitycosts.cfg_for), in place of the heat and hydro
+    # estimates above in its monthly cost; qualifying still uses the lender's heat figure
+    utilities_monthly: Optional[float] = None
 
     @property
     def effective_stress_rate(self) -> float:
@@ -145,10 +148,7 @@ def monthly_carrying_cost(
     monthly_tax = taxes_annual / 12 if taxes_annual else 0
     includes = _parse_fee_includes(fee_includes)
 
-    heat = 0.0 if "heat" in includes else cfg.lender_heat_estimate
-    hydro = 0.0 if "hydro" in includes else cfg.hydro_estimate
-
-    return pi + maintenance_fee + monthly_tax + cfg.insurance_estimate + heat + hydro
+    return pi + maintenance_fee + monthly_tax + cfg.insurance_estimate + _utilities(includes, cfg)
 
 
 def max_qualifying_price(
@@ -264,9 +264,8 @@ def _calc_dp_scenario(
     monthly_pi = monthly_payment(total_mortgage, cfg.contract_rate, cfg.amortization_years)
     monthly_tax = taxes_annual / 12 if taxes_annual else 0
     includes = _parse_fee_includes(fee_includes)
-    heat = 0.0 if "heat" in includes else cfg.lender_heat_estimate
-    hydro = 0.0 if "hydro" in includes else cfg.hydro_estimate
-    total_monthly = monthly_pi + maintenance_fee + monthly_tax + cfg.insurance_estimate + heat + hydro
+    utilities = _utilities(includes, cfg)
+    total_monthly = monthly_pi + maintenance_fee + monthly_tax + cfg.insurance_estimate + utilities
     total_interest = monthly_pi * cfg.amortization_years * 12 - total_mortgage
     return {
         "down_payment": dp,
@@ -278,8 +277,7 @@ def _calc_dp_scenario(
         "monthly_tax": monthly_tax,
         "monthly_maintenance": maintenance_fee,
         "monthly_insurance": cfg.insurance_estimate,
-        "monthly_heat": heat,
-        "monthly_hydro": hydro,
+        "monthly_utilities": utilities,
         "monthly_total": total_monthly,
         "total_interest": total_interest,
     }
@@ -376,6 +374,16 @@ def price_target_for_budget(
         else:
             hi = mid
     return lo
+
+
+def _utilities(includes: set[str], cfg: FinanceConfig) -> float:
+    """The utilities the owner pays a month: the home's own estimate when there is one, else the
+    settings' heat and hydro figures for what the fee doesn't cover."""
+    if cfg.utilities_monthly is not None:
+        return cfg.utilities_monthly
+    heat = 0.0 if "heat" in includes else cfg.lender_heat_estimate
+    hydro = 0.0 if "hydro" in includes else cfg.hydro_estimate
+    return heat + hydro
 
 
 def _parse_fee_includes(fee_includes: str) -> set[str]:
