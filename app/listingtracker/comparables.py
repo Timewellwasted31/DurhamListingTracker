@@ -205,3 +205,36 @@ def scan_comparables(favorites: list[Listing]) -> tuple[int, list[str]]:
     stale = delete_stale_comparables()
     logger.info("Comparables: %d tracked, %d stale removed", count, stale)
     return count, alerts
+
+
+def comparables_for(listing: Listing, snap: Snapshot, with_trends: bool = True) -> list[dict]:
+    """The comparables for any listing, worked out now from the listings tracked: cheaper ones at
+    least as big, then similar pricier ones (best match first in each). Each as a dict like a
+    stored comparable's (listing_id, address, city, similarity_score, price_trend_pct_per_month,
+    predicted_target_date), plus its snapshot as "snap". With with_trends, each one's price
+    trend and, for a pricier one that has cut before, when its cuts may bring it into range."""
+    from listingtracker import pricehistory
+    from listingtracker.db import get_all_listings, get_all_latest_snapshots, get_snapshots_for_listing
+
+    if not snap or not snap.list_price:
+        return []
+    all_listings = get_all_listings(active_only=True)
+    by_id = {lst.id: lst for lst in all_listings}
+    all_snapshots = get_all_latest_snapshots()
+    market = pricehistory.market_pattern() if with_trends else None
+    target = snap.list_price + PRICE_TOLERANCE
+    out = []
+    for listing_id, score in find_comparables_for_favorite(listing, snap, all_listings, all_snapshots):
+        comp_snap, comp = all_snapshots[listing_id], by_id[listing_id]
+        trend = predicted = None
+        if with_trends:
+            summary = pricehistory.summarize(listing_id, get_snapshots_for_listing(listing_id), market)
+            trend = pricehistory.trend_pct_per_month(summary.points)
+            if (comp_snap.list_price - snap.list_price > PRICE_TOLERANCE and summary.forecast
+                    and summary.forecast.confidence != "low"):
+                when = pricehistory.target_date(comp_snap.list_price, target, summary.forecast)
+                predicted = when.isoformat() if when else None
+        out.append({"listing_id": listing_id, "address": comp.address, "city": comp.city,
+                    "similarity_score": score, "price_trend_pct_per_month": trend,
+                    "predicted_target_date": predicted, "snap": comp_snap})
+    return out

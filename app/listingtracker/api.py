@@ -292,7 +292,8 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         sqft = snap.sqft_max or snap.sqft_min or 0
         peers = get_peer_stats(listing_id, lst.city, snap.beds, snap.list_price, sqft)
 
-    tabs = _tabs(lst, snap, prices.days_on_market) if snap else None
+    building = _building_sales(lst, snap)
+    tabs = _tabs(lst, snap, prices, estimate, building) if snap else None
     listing = asdict(lst)
     if _private_finances(role):
         if tabs:
@@ -311,18 +312,21 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         "sold": list(prices.sold) if prices.sold else None,
         "bought_estimate": estimate.to_dict() if estimate else None,
         "affordability": None if _private_finances(role) else _affordability(snap, *_buyer()),
-        "building_sales": _building_sales(lst, snap),
+        "building_sales": building,
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "peer_stats": peers,
         "tabs": tabs,
     })
 
 
-def _tabs(lst, snap, dom) -> dict:
-    """What the desktop's listing tabs show (see detailtabs), for the phone's tabs."""
-    from listingtracker import detailtabs
+def _tabs(lst, snap, prices, estimate=None, building=None) -> dict:
+    """What the desktop's listing tabs show (see detailtabs), for the phone's tabs. prices: the
+    listing's price summary (pricehistory.summarize); estimate: what the seller likely paid, when
+    the sale isn't known; building: its building's sales (buildingsales.summary_for)."""
+    from listingtracker import comparables, detailtabs
     from listingtracker.db import get_peer_stats
 
+    dom = prices.days_on_market
     cfg, profile = _buyer()
     tabs = {
         "highlights": detailtabs.highlights(snap, dom),
@@ -338,7 +342,14 @@ def _tabs(lst, snap, dom) -> dict:
         sqft = snap.sqft_max or snap.sqft_min or 0
         peers = get_peer_stats(lst.id, city=lst.city or "", beds=snap.beds or 0,
                                list_price=snap.list_price, sqft=sqft)
-        setup = detailtabs.offer_setup(snap, dom, peers, cfg)
+        try:
+            comps = comparables.comparables_for(lst, snap, with_trends=False)
+        except Exception as e:  # extra information: never let it break the listing
+            logger.warning("Comparables unavailable for %s: %s", lst.url, e)
+            comps = None
+        setup = detailtabs.offer_setup(
+            snap, dom, peers, cfg, building=building, comps=comps, prices=prices,
+            estimate=(str(estimate.year), estimate.price) if estimate else None)
         setup["figures"] = detailtabs.offer_figures(
             snap, setup["default_offer"], detailtabs.down_payment_range(setup["default_offer"], cfg)[0],
             cfg, _rates(cfg, profile))
@@ -484,23 +495,20 @@ def toggle_favorite(listing_id: int, _=Depends(require("peer"))):
 
 @app.get("/api/listings/{listing_id}/comparables")
 def get_comparables(listing_id: int, _=Depends(verify_api_key)):
-    from listingtracker.db import get_listing_by_id, get_comparables_for_favorite, get_latest_snapshot
-    from listingtracker.comparables import PRICE_TOLERANCE
+    from listingtracker.db import get_listing_by_id, get_latest_snapshot
+    from listingtracker.comparables import PRICE_TOLERANCE, comparables_for
 
     lst = get_listing_by_id(listing_id)
     if not lst:
         raise HTTPException(status_code=404, detail="Listing not found")
-    if not lst.favorited:
-        return {"comparables": [], "message": "Only favorited listings have comparables"}
 
     fav_snap = get_latest_snapshot(listing_id)
     fav_price = fav_snap.list_price if fav_snap else 0
 
+    # Any listing's, from the listings tracked now (not only a favorite's, stored by the checks)
     result = []
-    for c in get_comparables_for_favorite(listing_id):
-        comp_snap = get_latest_snapshot(c["listing_id"])
-        if not comp_snap or not comp_snap.list_price:
-            continue
+    for c in comparables_for(lst, fav_snap):
+        comp_snap = c["snap"]
         gap = comp_snap.list_price - fav_price if fav_price else 0
         result.append(_compact({
             "listing_id": c["listing_id"],

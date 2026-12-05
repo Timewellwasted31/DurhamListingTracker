@@ -233,55 +233,191 @@ def peer_comparison(peer_stats: Optional[dict]) -> Optional[tuple[str, str]]:
     """(text, "below" | "above" | "at") for the price against similar listings."""
     if not peer_stats:
         return None
-    disc = peer_stats["discount_pct"]
-    basis = (f"(${peer_stats['this_ppsf']:,.0f} vs ${peer_stats['avg_ppsf']:,.0f}/sqft, "
-             f"{peer_stats['peer_count']} similar in {peer_stats['city']})")
+    disc = peer_stats["discount_pct"]  # how far below the others this one is priced
+    # Signed as the buyer sees it: below the others is a minus, and good
+    sign = "−" if disc > 0 else "+" if disc < 0 else "±"
+    text = (f"{sign}{abs(disc):.1f}% vs similar homes: ${peer_stats['this_ppsf']:,.0f}/sqft here, "
+            f"${peer_stats['avg_ppsf']:,.0f}/sqft typical ({peer_stats['peer_count']} in {peer_stats['city']})")
     if disc > 0:
-        return f"Priced {disc:.1f}% below peers {basis}", "below"
+        return text, "below"
     if disc < -1:
-        return f"Priced {abs(disc):.1f}% above peers {basis}", "above"
-    return f"Priced at market {basis}", "at"
+        return text, "above"
+    return text, "at"
+
+
+MINUS = "\u2212"
+
+
+def signed(value: float, digits: int = 1, suffix: str = "%") -> str:
+    """+4.2% / −15.0%: every comparison carries its sign."""
+    sign = MINUS if value < 0 else "+" if value > 0 else "\u00b1"
+    return f"{sign}{abs(value):.{digits}f}{suffix}"
+
+
+def signed_money(value: float) -> str:
+    sign = MINUS if value < 0 else "+"
+    return f"{sign}${abs(value):,.0f}"
+
+
+def _factor(text: str, tone: str, effect: Optional[float] = None) -> dict:
+    """One thing that bears on the offer. tone is what it means for the buyer ("good", "bad" or
+    "neutral"); effect, the points of the asking price it moves the suggested offer, if any."""
+    return {"text": text, "tone": tone, "effect": round(effect, 1) if effect else None}
+
+
+def _dom_start(dom: Optional[int]) -> float:
+    """The share of asking (%) that homes usually go for after this long on the market."""
+    if dom is None or dom <= 0:
+        return 95.0
+    for days, pct in ((7, 98.0), (21, 96.5), (45, 94.0), (90, 91.0), (180, 86.0)):
+        if dom <= days:
+            return pct
+    return 80.0
+
+
+def offer_factors(price: float, dom: Optional[int], peer_stats: Optional[dict], snap: Snapshot,
+                  building: Optional[dict] = None, comps: Optional[list[dict]] = None,
+                  prices=None, estimate=None) -> tuple[Optional[int], list[dict]]:
+    """A suggested offer (to the nearest $1000) and everything that bears on it, each with what it
+    means for the buyer and how far it moves the suggestion:
+
+    - days on market (the starting point), and the price's history: cuts so far, a forecast cut
+    - the price per sqft against similar homes for sale (peer_stats)
+    - homes for sale that are at least as big for less, or only pricier ones (comps, from
+      comparables.comparables_for)
+    - what units in the building sold for, and how close to asking (building, from
+      buildingsales.summary_for)
+    - what the seller paid (prices.bought, or an estimate), power of sale, a conditional sale
+    - missing parking, locker or balcony
+    """
+    if not price or price <= 0:
+        return None, []
+    factors = []
+    base = _dom_start(dom)
+    pct = base
+
+    # How long it has been listed: the starting point
+    if dom is not None and dom > 0:
+        tone = "bad" if dom <= 21 else "good" if dom > 45 else "neutral"
+        factors.append(_factor(f"{dom} day{'s' if dom != 1 else ''} on the market: homes usually go for "
+                               f"about {base:g}% of asking by now (the starting point)", tone))
+    else:
+        factors.append(_factor(f"Days on market unknown: starting from {base:g}% of asking", "neutral"))
+
+    # Price per sqft against similar homes for sale
+    if peer_stats and peer_stats.get("avg_ppsf"):
+        disc = peer_stats.get("discount_pct", 0)  # positive: cheaper than the others
+        effect = -min(abs(disc) / 2, 5) if disc < -3 else min(disc / 4, 3) if disc > 5 else 0
+        tone = "good" if disc > 1 else "bad" if disc < -1 else "neutral"
+        text, _ = peer_comparison(peer_stats)
+        note = (": already a good price, less room to push it down" if effect > 0
+                else ": room to offer less" if effect < 0 else "")
+        factors.append(_factor(text + note, tone, effect))
+        pct += effect
+
+    # Homes for sale that are at least as big, for less (or only pricier ones)
+    if comps:
+        cheaper = [c for c in comps if c["snap"].list_price <= price]
+        if cheaper:
+            cheapest = min(c["snap"].list_price for c in cheaper)
+            gap = (cheapest - price) / price * 100
+            effect = -min(abs(gap) / 2, 5)
+            factors.append(_factor(
+                f"{len(cheaper)} home{'s' if len(cheaper) != 1 else ''} at least as big for sale for less "
+                f"(the cheapest ${cheapest:,.0f}, {signed(gap)}): an alternative that supports a lower offer "
+                f"(Comparables tab)", "good", effect))
+            pct += effect
+        else:
+            factors.append(_factor(
+                f"No home at least as big is for sale for less; {len(comps)} similar one"
+                f"{'s' if len(comps) != 1 else ''} ask{'' if len(comps) != 1 else 's'} more "
+                f"(Comparables tab)", "bad", 1.0))
+            pct += 1.0
+
+    # What units in the building sold for
+    if building:
+        v = building.get("vs_building_pct")
+        if v is not None:
+            effect = -min(v / 2, 5) if v > 5 else min(abs(v) / 4, 3) if v < -5 else 0
+            tone = "bad" if v > 3 else "good" if v < -3 else "neutral"
+            factors.append(_factor(
+                f"{signed(v)} vs what units in this building sold for: ${building['listing_ppsf']:,}/sqft here, "
+                f"${building['median_ppsf']:,}/sqft sold ({building.get('basis', 'recently')})", tone, effect))
+            pct += effect
+        if building.get("alike_median") and building.get("vs_alike_pct") is not None:
+            va = building["vs_alike_pct"]
+            factors.append(_factor(
+                f"{signed(va)} vs units like this one that sold (median ${building['alike_median']:,.0f}, "
+                f"{building['alike_count']} sale{'s' if building['alike_count'] != 1 else ''})",
+                "bad" if va > 3 else "good" if va < -3 else "neutral"))
+        ask = building.get("sold_to_ask")
+        if ask:
+            # Sellers here have taken this share of asking: lean the suggestion toward it
+            effect = max(-3.0, min(3.0, (ask - base) / 2))
+            tone = "good" if ask < 97 else "bad" if ask >= 100 else "neutral"
+            factors.append(_factor(f"{signed(ask - 100)} vs asking: what units in this building sold for "
+                                   f"on average ({building.get('basis', 'recently')})", tone, effect))
+            pct += effect
+
+    # The asking price's history, and the next cut expected
+    if prices is not None and len(getattr(prices, "points", []) or []) >= 2:
+        first, now = prices.points[0][1], prices.points[-1][1]
+        cuts = sum(1 for i in range(1, len(prices.points)) if prices.points[i][1] < prices.points[i - 1][1])
+        if now < first:
+            factors.append(_factor(f"Cut {cuts} time{'s' if cuts != 1 else ''} since listed, "
+                                   f"{signed_money(now - first)} ({signed((now - first) / first * 100)}): "
+                                   f"the seller is already coming down", "good"))
+        elif now > first:
+            factors.append(_factor(f"Raised {signed_money(now - first)} ({signed((now - first) / first * 100)}) "
+                                   f"since listed", "bad"))
+    forecast = getattr(prices, "forecast", None) if prices is not None else None
+    if forecast:
+        factors.append(_factor(
+            f"A cut to about ${forecast.price:,.0f} ({signed(-forecast.pct * 100)}) is likely around "
+            f"{forecast.expected:%b} {forecast.expected.day} ({forecast.confidence} confidence): "
+            f"waiting could pay", "good"))
+
+    # What the seller paid
+    bought = getattr(prices, "bought", None) if prices is not None else None
+    paid, when, guessed = (bought[1], bought[0][:4], False) if bought else (None, None, False)
+    if not paid and estimate:
+        paid, when, guessed = estimate[1], estimate[0], True
+    if paid:
+        diff = price - paid
+        what = f"The seller {'likely ' if guessed else ''}paid ${paid:,.0f} ({when}), asking {signed_money(diff)} " \
+               f"({signed(diff / paid * 100)})"
+        if diff < 0:
+            factors.append(_factor(what + ": already taking a loss, they may resist going much lower", "bad"))
+        elif diff / paid > 0.15:
+            factors.append(_factor(what + ": room to come down and still do well", "good"))
+        else:
+            factors.append(_factor(what, "neutral"))
+
+    if snap.power_of_sale:
+        factors.append(_factor("Power of sale: the lender wants a quick, sure sale; a firm offer "
+                               "without conditions carries weight", "good"))
+    if snap.status == "SOLD_CONDITIONAL":
+        factors.append(_factor("Sold conditionally: another buyer's offer was accepted, so yours "
+                               "would be a backup", "bad"))
+
+    # What it lacks
+    for field, label, cost in (("parking", "No parking", 1.5), ("locker", "No locker", 0.5),
+                               ("balcony", "No balcony", 1.0)):
+        value = getattr(snap, field)
+        if value and value.lower() in ("none", "no", "0", "n/a"):
+            factors.append(_factor(label, "bad", -cost))
+            pct -= cost
+
+    pct = max(70.0, min(pct, 100.0))
+    # To the nearest $1000, but never over the asking price ($399,888 stays $399,000)
+    return min(round(int(price * pct / 100) / 1000) * 1000, int(price // 1000 * 1000)), factors
 
 
 def suggested_offer(price: float, dom: Optional[int], peer_stats: Optional[dict],
-                    snap: Snapshot) -> Optional[int]:
-    """A suggested offer from days on market, peers and missing amenities, to the nearest $1000."""
-    if not price or price <= 0:
-        return None
-
-    base_pct = 95.0
-    if dom is not None and dom > 0:
-        if dom <= 7:
-            base_pct = 98.0
-        elif dom <= 21:
-            base_pct = 96.5
-        elif dom <= 45:
-            base_pct = 94.0
-        elif dom <= 90:
-            base_pct = 91.0
-        elif dom <= 180:
-            base_pct = 86.0
-        else:
-            base_pct = 80.0
-
-    if peer_stats and peer_stats.get("avg_ppsf"):
-        disc = peer_stats.get("discount_pct", 0)
-        if disc < -3:
-            base_pct -= min(abs(disc) / 2, 5)  # priced above peers: reduce further
-        elif disc > 5:
-            base_pct += min(disc / 4, 3)  # priced below peers: not much room to negotiate
-
-    penalties = 0.0
-    if snap.parking and snap.parking.lower() in ("none", "no", "0", "n/a"):
-        penalties += 1.5
-    if snap.locker and snap.locker.lower() in ("none", "no", "n/a"):
-        penalties += 0.5
-    if snap.balcony and snap.balcony.lower() in ("none", "no", "n/a"):
-        penalties += 1.0
-    base_pct -= penalties
-
-    base_pct = max(70.0, min(base_pct, 100.0))
-    return round(int(price * base_pct / 100) / 1000) * 1000
+                    snap: Snapshot, **context) -> Optional[int]:
+    """A suggested offer from days on market, similar homes, comparables, the building's sales
+    and what the home lacks, to the nearest $1000 (see offer_factors)."""
+    return offer_factors(price, dom, peer_stats, snap, **context)[0]
 
 
 def down_payment_range(offer: float, cfg: FinanceConfig) -> tuple[int, int]:
@@ -292,10 +428,12 @@ def down_payment_range(offer: float, cfg: FinanceConfig) -> tuple[int, int]:
 
 
 def offer_setup(snap: Snapshot, dom: Optional[int], peer_stats: Optional[dict],
-                cfg: FinanceConfig) -> dict:
-    """Everything the Offer tab starts from."""
+                cfg: FinanceConfig, **context) -> dict:
+    """Everything the Offer tab starts from. context: what offer_factors weighs besides days on
+    market and similar homes (building, comps, prices, estimate)."""
     price = snap.list_price
     pct_range, advice = offer_bracket(dom, peer_stats)
+    suggested, factors = offer_factors(price, dom, peer_stats, snap, **context)
     default_pct = (pct_range[0] + pct_range[1]) // 2
     default_offer = int(price * default_pct / 100)
     return {
@@ -309,7 +447,8 @@ def offer_setup(snap: Snapshot, dom: Optional[int], peer_stats: Optional[dict],
         "offer_max": int(price * 1.05),
         "default_pct": default_pct,
         "default_offer": default_offer,
-        "suggested": suggested_offer(price, dom, peer_stats, snap),
+        "suggested": suggested,
+        "factors": factors,
     }
 
 

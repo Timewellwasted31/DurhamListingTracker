@@ -639,6 +639,13 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .tab-line.above { color: var(--red); }
 .tab-line.at { color: var(--text2); }
 .tab-line.advice { color: var(--orange); }
+.factors { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 13px; line-height: 1.45; }
+.factors li { padding: 5px 0 5px 14px; position: relative; border-bottom: 1px solid var(--border); }
+.factors li::before { content: ''; position: absolute; left: 0; top: 11px; width: 7px; height: 7px; border-radius: 50%; background: var(--text2); }
+.factors li.good { color: var(--green); } .factors li.good::before { background: var(--green); }
+.factors li.bad { color: var(--red); } .factors li.bad::before { background: var(--red); }
+.factors li.neutral { color: var(--text); }
+.factors .effect { color: var(--text2); white-space: nowrap; }
 .value-score { font-size: 30px; font-weight: 800; text-align: center; margin: 14px 0 4px; }
 .value-score.good { color: var(--green); } .value-score.ok { color: var(--orange); } .value-score.poor { color: var(--red); }
 .vbar { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: var(--text2); }
@@ -1882,7 +1889,7 @@ function renderDetail() {
         </div>
         <div class="info-item" style="grid-column: span 2">
           <div class="info-label">vs Market</div>
-          <div class="info-value" style="color:${below ? 'var(--green)' : 'var(--red)'}">${below ? '&#x2193;' : '&#x2191;'} ${Math.abs(ps.discount_pct).toFixed(1)}% ${below ? 'below' : 'above'} average</div>
+          <div class="info-value" style="color:${below ? 'var(--green)' : 'var(--red)'}">${below ? '&minus;' : '+'}${Math.abs(ps.discount_pct).toFixed(1)}% vs the average</div>
         </div>
       </div>`;
   }
@@ -1935,7 +1942,7 @@ function detailTabs(d) {
     ['budget', 'Budget', !!t.budget],
     ['value', 'Value', !!t.value],
     ['offer', 'Offer', !!t.offer],
-    ['comparables', 'Comparables', !!(d.favorited && price)],
+    ['comparables', 'Comparables', !!price],
     ['building', 'Building Sales', !!d.building_sales],
     ['commute', 'Commute', accessRole !== 'viewer'],  // where the owner lives and works
   ].filter(([, , shown]) => shown);
@@ -2030,7 +2037,6 @@ function renderOffer(o) {
   if (offerRatePick != null && f.rates && offerRatePick !== f.picked && offerRatePick < f.rates.length) offerFetchSoon();
   return `
     ${o.dom ? `<div class="tab-head" style="margin-top:14px">Days on Market: ${o.dom}</div>` : ''}
-    ${o.peers ? `<div class="tab-line ${o.peers[1]}">${escHtml(o.peers[0])}</div>` : ''}
     <div class="tab-line advice">${escHtml(o.advice)}</div>
     <div class="tab-head">Your Offer</div>
     <div class="slider-row">
@@ -2038,8 +2044,9 @@ function renderOffer(o) {
       <input type="text" inputmode="numeric" class="amount" id="offerAmount" value="${money(f.offer)}" aria-label="Offer amount" onfocus="amountEdit(this)" onblur="offerAmountSet()" onkeydown="if (event.key === 'Enter') this.blur()">
       <span class="pct-box"><input type="number" inputmode="decimal" id="offerPct" min="70" max="105" step="0.1" value="${pctText(f.offer, o.price)}" aria-label="Offer, percent of asking" onchange="offerPctSet()">%</span>
     </div>
-    <div class="afford-note" style="margin-top:4px">Range: ${formatPrice(o.range[0])} &ndash; ${formatPrice(o.range[1])} (${o.pct_range[0]}% &ndash; ${o.pct_range[1]}%)</div>
-    ${o.suggested ? `<button class="suggest-btn" onclick="offerSuggested()">Suggested: ${formatPrice(o.suggested)} (${pctOf(o.suggested, o.price)}%)</button>` : ''}
+    <div class="afford-note" style="margin-top:4px">${o.dom ? `Usual after ${o.dom} day${o.dom === 1 ? '' : 's'} on the market` : 'Usual range'}: ${formatPrice(o.range[0])} &ndash; ${formatPrice(o.range[1])} (${o.pct_range[0]}% &ndash; ${o.pct_range[1]}%)</div>
+    ${o.suggested ? `<button class="suggest-btn" onclick="offerSuggested()">Suggested: ${formatPrice(o.suggested)} (${pctText(o.suggested, o.price)}%)</button>` : ''}
+    ${renderOfferFactors(o.factors)}
     <div class="tab-head">Down Payment</div>
     <div class="slider-row">
       <input type="range" id="downRange" min="${f.down_min}" max="${f.down_max}" step="1" value="${f.down}" oninput="downMoved()">
@@ -2053,6 +2060,16 @@ function renderOffer(o) {
     </div>`;
 }
 
+// Everything the suggested offer weighed, coloured by what it means for the buyer, with how far
+// each one moved the suggestion
+function renderOfferFactors(factors) {
+  if (!factors || !factors.length) return '';
+  const signedPts = v => (v < 0 ? '&minus;' : '+') + Math.abs(v).toFixed(1) + '%';
+  return `<div class="tab-head">What affects your offer</div>
+    <ul class="factors">${factors.map(f => `<li class="${escHtml(f.tone)}">${escHtml(f.text)}` +
+      (f.effect ? ` <span class="effect">(offer ${signedPts(f.effect)})</span>` : '') + '</li>').join('')}</ul>`;
+}
+
 // Every figure, $0 included (formatPrice shows a missing price as N/A)
 const money = n => '$' + Number(n || 0).toLocaleString('en-CA', { maximumFractionDigits: 0 });
 
@@ -2063,7 +2080,7 @@ function offerFiguresHtml(f) {
     <table class="fig-table">
       ${row('List Price', money(detailData.tabs.offer.price))}
       ${row('Your Offer', `<span style="color:#81d4fa">${money(f.offer)}</span>`)}
-      ${row('Savings', `<span style="color:${savingsColor}">${f.savings < 0 ? '&minus;' : ''}${money(Math.abs(f.savings))}</span>`)}
+      ${row('Savings', `<span style="color:${savingsColor}">${f.savings < 0 ? '&minus;' : f.savings > 0 ? '+' : ''}${money(Math.abs(f.savings))}</span>`)}
     </table>
     ${offerRatesHtml(f)}
     <div class="afford-note">Rate: ${f.rates ? escHtml(rateName(f.rates[f.picked])) + ', ' : ''}${f.rate_pct.toFixed(2)}% &middot; Amortization: ${f.amortization} yr</div>
@@ -2551,7 +2568,7 @@ function boughtTag(b, est) {
 // What the listing sold for against what it asked
 function soldLine(sold, asking) {
   if (!sold) return '';
-  const diff = asking ? ` <span class="${sold[1] < asking ? 'down' : 'up'}">(${signedMoney(sold[1] - asking)}, ${sold[1] < asking ? '&minus;' : '+'}${pct(sold[1] - asking, asking)})</span>` : '';
+  const diff = asking ? ` <span class="${sold[1] < asking ? 'down' : 'up'}">(${signedMoney(sold[1] - asking)}, ${pct(sold[1] - asking, asking)})</span>` : '';
   return `<div class="bought-detail">Sold on ${formatDate(sold[0])}${asking ? ` &middot; asked ${formatPrice(asking)}` + diff : ''}</div>`;
 }
 
@@ -2612,9 +2629,8 @@ function renderComparables(el, data) {
   if (!comps.length) {
     el.innerHTML = COMP_TITLE + `
       <div style="color:var(--text2);font-size:12px;padding:12px 0">
-        No comparables found yet. Cheaper homes at least as big as this one, and similar
-        ones priced above it, are found during scheduled checks.
-        <button class="comp-scan-btn" onclick="scanComparables()">Scan Now</button>
+        Nothing comparable is for sale right now: no home in the same city at least as big
+        for less, and no similar one priced above it.
       </div>`;
     return;
   }
@@ -2632,7 +2648,7 @@ function renderComparables(el, data) {
     let trendHtml = '';
     if (c.trend_pct_month) {  // a listing that never changed price has no trend to show
       const down = c.trend_pct_month < 0;
-      trendHtml = `<div class="comp-trend ${down ? 'down' : 'up'}">${down ? '&#x2193;' : '&#x2191;'} ${Math.abs(c.trend_pct_month).toFixed(1)}%/mo` +
+      trendHtml = `<div class="comp-trend ${down ? 'down' : 'up'}">${down ? '&minus;' : '+'}${Math.abs(c.trend_pct_month).toFixed(1)}%/mo` +
         (c.predicted_target_date ? ` &mdash; in range by ~${formatDate(c.predicted_target_date)}` : '') + '</div>';
     }
 
@@ -2649,7 +2665,7 @@ function renderComparables(el, data) {
       </div>`;
   }
 
-  el.innerHTML = html + '<button class="comp-scan-btn" onclick="scanComparables()">Rescan Comparables</button>';
+  el.innerHTML = html;  // worked out fresh each time it opens: nothing to rescan
 }
 
 async function scanComparables() {
@@ -2832,7 +2848,8 @@ function formatDate(d) {
 }
 function daysBetween(a, b) { return Math.round((toDate(b) - toDate(a)) / 86400000); }
 function signedMoney(n) { return (n < 0 ? '&minus;' : '+') + formatPrice(Math.abs(n)); }
-function pct(part, whole) { return (Math.abs(part) / whole * 100).toFixed(1) + '%'; }
+// A change as a share of what it changed from, always signed: "+4.2%", "&minus;33.6%"
+function pct(part, whole) { return (part < 0 ? '&minus;' : '+') + (Math.abs(part) / whole * 100).toFixed(1) + '%'; }
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 // "View on Strata": the Android app opens the site with the computer's sign-in for it, so the
 // site shows what it shows members. An older app, or a plain browser, just follows the link.

@@ -154,7 +154,7 @@ def test_formatting_and_delta():
     assert geo.format_route(geo.RouteInfo(18.24, 21, estimated=True)).startswith("~18.2 km")
 
     current = geo.RouteInfo(30, 40)
-    assert geo.commute_delta(geo.RouteInfo(20, 31), current) == ("9 min shorter than your current commute", "better")
+    assert geo.commute_delta(geo.RouteInfo(20, 31), current) == ("−9 min: shorter than your current commute", "better")
     assert geo.commute_delta(geo.RouteInfo(40, 55), current)[1] == "worse"
     assert geo.commute_delta(geo.RouteInfo(30, 41), current)[1] == "same"
 

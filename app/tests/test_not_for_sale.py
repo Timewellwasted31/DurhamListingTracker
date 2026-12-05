@@ -159,3 +159,45 @@ def test_a_sold_home_never_qualifies():
     snap.status = Status.SOLD.value
     money = _money(snap, cfg)
     assert money["qualifies"] is None and money["monthly"] > 0  # neither "Qualifies" nor "Doesn't"
+
+
+PEERS = {"this_ppsf": 334, "avg_ppsf": 393, "peer_count": 53, "city": "Oshawa"}
+
+
+@pytest.mark.parametrize("disc, text, where", [
+    # Cheaper than the others is a minus, and good for the buyer
+    (15.0, "\u221215.0% vs similar homes: $334/sqft here, $393/sqft typical (53 in Oshawa)", "below"),
+    (-8.8, "+8.8% vs similar homes: $334/sqft here, $393/sqft typical (53 in Oshawa)", "above"),
+    (-0.5, "+0.5% vs similar homes: $334/sqft here, $393/sqft typical (53 in Oshawa)", "at"),
+])
+def test_the_price_against_similar_homes_is_signed_and_says_which_figure_is_which(disc, text, where):
+    assert detailtabs.peer_comparison({**PEERS, "discount_pct": disc}) == (text, where)
+
+
+def test_the_offer_weighs_comparables_the_building_and_the_seller():
+    from types import SimpleNamespace
+    snap = Snapshot(listing_id=1, fetched_at="2026-12-04", list_price=399888.0, status="FOR_SALE")
+    cheaper = SimpleNamespace(list_price=324900.0)
+    building = {"vs_building_pct": -16.6, "listing_ppsf": 334, "median_ppsf": 400, "basis": "last 12 months",
+                "sold_to_ask": 107.0}
+    prices = SimpleNamespace(points=[], forecast=None, bought=("2024-03-04", 602000.0))
+    suggested, factors = detailtabs.offer_factors(
+        399888.0, 1, {**PEERS, "discount_pct": 15.0}, snap, building=building,
+        comps=[{"snap": cheaper}], prices=prices)
+    texts = " | ".join(f["text"] for f in factors)
+    assert "1 home at least as big for sale for less (the cheapest $324,900, \u221218.8%)" in texts
+    assert "+7.0% vs asking" in texts and "\u221216.6% vs what units in this building sold for" in texts
+    assert "The seller paid $602,000 (2024), asking \u2212$202,112 (\u221233.6%)" in texts
+    # Each says what it means for the buyer, and how far it moved the suggestion
+    by_start = {f["text"][:12]: f for f in factors}
+    assert by_start["1 home at le"]["tone"] == "good" and by_start["1 home at le"]["effect"] == -5.0
+    assert suggested <= 399000  # never over asking, though everything points to full price
+
+
+def test_without_cheaper_homes_or_a_building_the_offer_still_explains_itself():
+    snap = Snapshot(listing_id=1, fetched_at="2026-12-04", list_price=500000.0, status="FOR_SALE",
+                    parking="None")
+    suggested, factors = detailtabs.offer_factors(500000.0, 60, None, snap)
+    assert [f["tone"] for f in factors] == ["good", "bad"]  # stale listing; no parking
+    assert factors[1] == {"text": "No parking", "tone": "bad", "effect": -1.5}
+    assert suggested == 448000  # 91% for 60 days, less 1.5% for no parking

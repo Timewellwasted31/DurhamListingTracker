@@ -565,5 +565,5 @@ def commute_delta(new: RouteInfo, current: RouteInfo) -> tuple[str, str]:
     if abs(diff) < 2:
         return "about the same as your current commute", "same"
     if diff < 0:
-        return f"{format_duration(-diff)} shorter than your current commute", "better"
-    return f"{format_duration(diff)} longer than your current commute", "worse"
+        return f"−{format_duration(-diff)}: shorter than your current commute", "better"
+    return f"+{format_duration(diff)}: longer than your current commute", "worse"

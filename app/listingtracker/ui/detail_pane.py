@@ -660,6 +660,7 @@ class DetailPane(QWidget):
                 f"Sold {when}{asked}</span>")
             self.price_hero.setVisible(True)
         elif snap and snap.list_price:
+            self._seller_estimate = None
             hero = f"${snap.list_price:,.0f}"
             # What the seller likely paid, in smaller text beside it: their recorded purchase, or
             # an estimate from similar homes' sales when there is none
@@ -671,6 +672,7 @@ class DetailPane(QWidget):
                 est = purchaseprice.estimate(purchaseprice.home_for(listing, snap, purchaseprice.type_guesser()),
                                              purchaseprice.sales_pool())
                 paid = f"Est. ${est.price:,.0f} · ~{est.year}" if est else ""
+                self._seller_estimate = (str(est.year), est.price) if est else None
             if paid:
                 hero += f'&nbsp;&nbsp;<span style="font-size:12px; font-weight:normal; color:#999;">{paid}</span>'
             self.price_hero.setText(hero)
@@ -808,10 +810,10 @@ class DetailPane(QWidget):
 
         # Offer tab (combined offer + financials)
         if snap.list_price:
-            offer_tab = self._build_offer_tab(snap, listing.id, fee_includes, listing.city or "")
+            offer_tab = self._build_offer_tab(snap, listing.id, fee_includes, listing.city or "", listing)
             self.tabs.addTab(offer_tab, "Offer")
 
-        if listing.favorited and snap.list_price:
+        if snap.list_price:
             comp_tab = self._build_comparables_tab(listing, snap)
             self.tabs.addTab(comp_tab, "Comparables")
 
@@ -1123,7 +1125,8 @@ class DetailPane(QWidget):
         layout.addStretch()
         return w
 
-    def _build_offer_tab(self, snap: Snapshot, listing_id: int, fee_includes: str, city: str = "") -> QWidget:
+    def _build_offer_tab(self, snap: Snapshot, listing_id: int, fee_includes: str, city: str = "",
+                         listing: Optional[Listing] = None) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -1145,28 +1148,6 @@ class DetailPane(QWidget):
             dom_lbl = QLabel(f"Days on Market: {dom}")
             dom_lbl.setStyleSheet("color: #81d4fa; font-size: 13px; font-weight: bold;")
             layout.addWidget(dom_lbl)
-
-        if peer_stats:
-            disc = peer_stats["discount_pct"]
-            if disc > 0:
-                peer_text = (f"Priced {disc:.1f}% below peers "
-                             f"(${peer_stats['this_ppsf']:,.0f} vs ${peer_stats['avg_ppsf']:,.0f}/sqft, "
-                             f"{peer_stats['peer_count']} similar in {peer_stats['city']})")
-                peer_color = "#66bb6a"
-            elif disc < -1:
-                peer_text = (f"Priced {abs(disc):.1f}% above peers "
-                             f"(${peer_stats['this_ppsf']:,.0f} vs ${peer_stats['avg_ppsf']:,.0f}/sqft, "
-                             f"{peer_stats['peer_count']} similar in {peer_stats['city']})")
-                peer_color = "#ef5350"
-            else:
-                peer_text = (f"Priced at market "
-                             f"(${peer_stats['this_ppsf']:,.0f} vs ${peer_stats['avg_ppsf']:,.0f}/sqft, "
-                             f"{peer_stats['peer_count']} similar in {peer_stats['city']})")
-                peer_color = "#aaa"
-            peer_lbl = QLabel(peer_text)
-            peer_lbl.setStyleSheet(f"color: {peer_color}; font-size: 11px;")
-            peer_lbl.setWordWrap(True)
-            layout.addWidget(peer_lbl)
 
         advice_lbl = QLabel(advice)
         advice_lbl.setStyleSheet("color: #ffa726; font-size: 12px; margin: 4px 0 8px 0;")
@@ -1212,22 +1193,23 @@ class DetailPane(QWidget):
         layout.addLayout(offer_row)
 
         # --- Suggested price (clickable) ---
-        suggested_price = self._compute_suggested_offer(price, dom, peer_stats, snap)
+        suggested_price, factors = self._offer_factors(listing, snap, price, dom, peer_stats)
         self._suggested_offer_price = suggested_price
 
         suggest_row = QHBoxLayout()
         range_lo_dollar = int(price * pct_range[0] / 100)
         range_hi_dollar = int(price * pct_range[1] / 100)
         range_lbl = QLabel(
-            f"Range: ${range_lo_dollar:,} -- ${range_hi_dollar:,} "
+            (f"Usual after {dom} day{'s' if dom != 1 else ''} on the market: " if dom else "Usual range: ") +
+            f"${range_lo_dollar:,} -- ${range_hi_dollar:,} "
             f"({pct_range[0]}% -- {pct_range[1]}%)"
         )
         range_lbl.setStyleSheet("color: #888; font-size: 11px;")
         suggest_row.addWidget(range_lbl)
 
         if suggested_price:
-            suggest_pct = int(suggested_price / price * 100) if price > 0 else 0
-            self._suggest_btn = QPushButton(f"Suggested: ${suggested_price:,} ({suggest_pct}%)")
+            suggest_pct = suggested_price / price * 100 if price > 0 else 0
+            self._suggest_btn = QPushButton(f"Suggested: ${suggested_price:,} ({suggest_pct:.1f}%)")
             self._suggest_btn.setStyleSheet(
                 "QPushButton { background: #2d4a1e; color: #a5d6a7; border: 1px solid #4caf50; "
                 "border-radius: 4px; padding: 3px 10px; font-size: 11px; font-weight: bold; }"
@@ -1238,6 +1220,22 @@ class DetailPane(QWidget):
             suggest_row.addWidget(self._suggest_btn)
         suggest_row.addStretch()
         layout.addLayout(suggest_row)
+
+        # --- Everything the suggestion weighed, as the buyer sees it ---
+        if factors:
+            f_hdr = QLabel("What affects your offer")
+            f_hdr.setStyleSheet("color: #81d4fa; font-size: 12px; font-weight: bold; margin-top: 6px;")
+            layout.addWidget(f_hdr)
+            tone_color = {"good": "#66bb6a", "bad": "#ef5350"}
+            for f in factors:
+                effect = (f' <span style="color:#888;">(offer {detailtabs.signed(f["effect"])})</span>'
+                          if f.get("effect") else "")
+                f_lbl = QLabel(f'<span style="color:{tone_color.get(f["tone"], "#bbb")};">'
+                               f'{escape(f["text"])}</span>{effect}')
+                f_lbl.setTextFormat(Qt.TextFormat.RichText)
+                f_lbl.setWordWrap(True)
+                f_lbl.setStyleSheet("font-size: 11px; margin-left: 6px;")
+                layout.addWidget(f_lbl)
 
         # --- Down payment slider with percentage spinner ---
         dp_hdr = QLabel("Down Payment")
@@ -1394,10 +1392,24 @@ class DetailPane(QWidget):
 
         self._dp_display.setText(f"${dp:,}")
 
-    def _compute_suggested_offer(
-        self, price: float, dom: int | None, peer_stats: dict, snap: Snapshot
-    ) -> int | None:
-        return detailtabs.suggested_offer(price, dom, peer_stats, snap)
+    def _offer_factors(self, listing: Optional[Listing], snap: Snapshot, price: float,
+                       dom: int | None, peer_stats: dict) -> tuple[int | None, list[dict]]:
+        """The suggested offer and what it weighed: similar homes, comparables for sale, the
+        building's sales, the price history and what the seller paid (detailtabs.offer_factors)."""
+        building = comps = None
+        if listing is not None:
+            from listingtracker import buildingsales, comparables
+            try:
+                building = buildingsales.summary_for(listing, snap)
+            except Exception as e:  # extra information: never let it break the tab
+                logger.warning("Building sales unavailable: %s", e)
+            try:
+                comps = comparables.comparables_for(listing, snap, with_trends=False)
+            except Exception as e:
+                logger.warning("Comparables unavailable: %s", e)
+        return detailtabs.offer_factors(price, dom, peer_stats, snap, building=building, comps=comps,
+                                        prices=self._prices,
+                                        estimate=getattr(self, "_seller_estimate", None))
 
     def _apply_suggested_offer(self):
         """Set the offer slider to the computed suggested price."""
@@ -1459,7 +1471,7 @@ class DetailPane(QWidget):
 
         row_idx += 1
         grid.addWidget(self._hl_key("Savings"), row_idx, 0)
-        sav_lbl = self._hl_val(f"${savings:,.0f}")
+        sav_lbl = self._hl_val(detailtabs.signed_money(savings) if savings else "$0")
         if savings > 0:
             sav_lbl.setStyleSheet("color: #66bb6a; font-size: 13px; font-weight: bold;")
         elif savings < 0:
@@ -1523,7 +1535,7 @@ class DetailPane(QWidget):
 
         extra_items = [
             ("Max Qualifying", f"${max_p:,.0f}"),
-            ("Cash After Close", f"${cash:,.0f}"),
+            ("Cash After Close", f"−${-cash:,.0f}" if cash < 0 else f"${cash:,.0f}"),
             ("Land Transfer Tax", f"${ltt:,.0f}"),
             ("Total Interest", f"${scenario['total_interest']:,.0f}"),
         ]
@@ -1616,30 +1628,22 @@ class DetailPane(QWidget):
         return w
 
     def _build_comparables_tab(self, listing: Listing, snap: Snapshot) -> QWidget:
-        from listingtracker.db import (
-            get_comparables_for_favorite, get_latest_snapshot,
-        )
-        from listingtracker.comparables import PRICE_TOLERANCE
+        from listingtracker.comparables import PRICE_TOLERANCE, comparables_for
 
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.setContentsMargins(4, 4, 4, 4)
 
         fav_price = snap.list_price or 0
-        comps = []
-        for c in get_comparables_for_favorite(listing.id):
-            comp_snap = get_latest_snapshot(c["listing_id"])
-            if comp_snap and comp_snap.list_price:
-                comps.append((c, comp_snap))
+        comps = [(c, c["snap"]) for c in comparables_for(listing, snap)]
         # Cheaper ones that are at least as big first: they're better value outright
         comps.sort(key=lambda cs: (cs[1].list_price > fav_price, -cs[0]["similarity_score"]))
 
         if not comps:
             empty = QLabel(
-                "No comparable properties found yet.\n\n"
-                "Comparables are discovered during scheduled background checks.\n"
-                "Cheaper homes in the same city that are at least as big are listed,\n"
-                "and similar ones priced higher are tracked for price drops."
+                "No comparable properties for sale right now.\n\n"
+                "Cheaper homes in the same city that are at least as big are listed here,\n"
+                "and similar ones priced higher, with when their cuts may bring them closer."
             )
             empty.setStyleSheet("color: #888; font-size: 12px; padding: 20px;")
             empty.setWordWrap(True)
@@ -1685,6 +1689,7 @@ class DetailPane(QWidget):
             gap_txt = f"+${gap:,.0f}" if gap >= 0 else f"−${-gap:,.0f}"
             if gap <= 0:
                 gap_txt += "  ·  AS BIG, LOWER PRICE"
+                gap_color = "#4caf50"  # as much home for less: good for the buyer
             elif in_range:
                 gap_txt += "  ·  IN RANGE"
                 gap_color = "#4caf50"
@@ -1723,9 +1728,8 @@ class DetailPane(QWidget):
 
             # Trend + prediction
             if trend:  # a listing that never changed price has no trend to show
-                arrow = "↓" if trend < 0 else "↑"
-                trend_color = "#4caf50" if trend < 0 else "#ef5350"
-                trend_txt = f"{arrow} {abs(trend):.1f}%/month"
+                trend_color = "#4caf50" if trend < 0 else "#ef5350"  # falling prices suit the buyer
+                trend_txt = f"{'−' if trend < 0 else '+'}{abs(trend):.1f}%/month"
                 if predicted:
                     trend_txt += f"  —  in range by ~{predicted}"
                 trend_l = QLabel(trend_txt)
