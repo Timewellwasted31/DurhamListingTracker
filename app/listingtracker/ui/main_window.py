@@ -36,7 +36,7 @@ from listingtracker.finance import (
 )
 from listingtracker.fetcher import get_adapter_for_url, fetch_all, search_and_discover, enrich_listing
 from listingtracker.diffing import diff_snapshots, sort_changes
-from listingtracker import lastcheck, listingplaces, utilitycosts
+from listingtracker import lastcheck, listingplaces, needs, utilitycosts
 from listingtracker.profiles import (
     BuyerProfile, save_profile, load_profile, list_profiles,
     delete_profile, get_active_profile_name, set_active_profile_name,
@@ -838,6 +838,13 @@ class MainWindow(QMainWindow):
         self.filter_pos.stateChanged.connect(self._apply_filters)
         filter_row.addWidget(self.filter_pos)
 
+        self.filter_below_needs = QCheckBox("Below needs")
+        self.filter_below_needs.setToolTip(
+            "Show only the homes under your profile's needs (size, bedrooms, bathrooms).\n"
+            "They're left out of the list otherwise, except favourites.")
+        self.filter_below_needs.stateChanged.connect(self._apply_filters)
+        filter_row.addWidget(self.filter_below_needs)
+
         self.filter_favorites = QCheckBox("★")
         self.filter_favorites.setToolTip("Show only favorited listings")
         self.filter_favorites.setStyleSheet("QCheckBox { color: #ffd54f; font-size: 14px; }")
@@ -1200,9 +1207,19 @@ class MainWindow(QMainWindow):
 
         # First pass: collect filtered listings with their metadata
         filtered: list[tuple[Listing, Optional[Snapshot], str, float, float]] = []
+        below_only = self.filter_below_needs.isChecked()
+        below_hidden = 0
 
         for listing in self._listings_cache:
             snap = self._listing_snapshots.get(listing.id)
+            # Homes under the profile's size, bedrooms or bathrooms show only when asked for
+            # (a favourite always shows)
+            short = needs.shortfalls(snap, profile)
+            if below_only and not short:
+                continue
+            if short and not below_only and not listing.favorited:
+                below_hidden += 1
+                continue
 
             listing_class = "within"
             mcc = 0.0
@@ -1406,7 +1423,14 @@ class MainWindow(QMainWindow):
                     selected_row = self.listing_list.count() - 1
                 count += 1
 
-        self.listing_count_label.setText(f"{count} listing{'s' if count != 1 else ''}")
+        text = f"{count} listing{'s' if count != 1 else ''}"
+        if below_hidden:
+            text += f"  ({below_hidden} below your needs hidden)"
+        self.listing_count_label.setText(text)
+        self.filter_below_needs.setToolTip(
+            "Show only the homes under your profile's needs"
+            + (f" ({needs.summary(profile)})" if needs.summary(profile) else "")
+            + ".\nThey're left out of the list otherwise, except favourites.")
 
         # Keep the listing the user was on; fall back to the top one if it was filtered out
         target_row = selected_row if selected_row is not None else first_listing_row

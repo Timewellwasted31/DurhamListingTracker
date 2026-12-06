@@ -170,7 +170,7 @@ def list_listings(role: str = Depends(verify_api_key)):
     listings = get_all_listings(active_only=True)
     guesser = purchaseprice.type_guesser(listings, snapshots)
     cfg, profile = _buyer()
-    from listingtracker import discussion
+    from listingtracker import discussion, needs
     suggested = discussion.suggested_by()  # who else suggested an offer, on each listing
     cards = []
     for lst in listings:
@@ -185,6 +185,9 @@ def list_listings(role: str = Depends(verify_api_key)):
         card.update(_compact(money))
         if suggested.get(lst.id):
             card["offers_by"] = suggested[lst.id]
+        short = needs.shortfalls(snap, profile)
+        if short:  # under the profile's size, bedrooms or bathrooms: left out unless asked for
+            card["below_needs"] = short
         change = changed.get(lst.id)
         if change:  # what the last check found: {"rank", "label", "changes"}
             card["change"] = {"rank": lastcheck.rank(change), "label": lastcheck.label(change),
@@ -205,8 +208,10 @@ def _buyer():
 
 
 def _buyer_summary(cfg, profile) -> dict:
+    from listingtracker.needs import summary
     return _compact({
         "profile": profile.name if profile else None,
+        "needs": summary(profile),
         "can_qualify": cfg.annual_income > 0,  # without an income every home "doesn't qualify"
         "monthly_target": (profile.monthly_allin_target or None) if profile else None,
         "monthly_ceiling": profile.monthly_allin_ceiling if profile else None,

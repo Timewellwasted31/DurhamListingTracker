@@ -440,6 +440,7 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600; cursor: pointer; }
 .site-links .detail-link { margin-top: 10px; }
 .detail-link[hidden], .site-links[hidden] { display: none; }
+.card-below { font-size: 12px; color: var(--orange, #ffa726); margin-top: 4px; }
 .site-links-title { font-size: 13px; color: var(--text2); text-align: center; margin-top: 20px; }
 
 /* ---------- Comparable cards ---------- */
@@ -823,7 +824,8 @@ let apiKey = '';
 let listings = [];  // every active listing, as the server sent it; filtering and sorting happen here
 let buyer = {};    // the desktop's active buyer profile, for the qualification filter
 let changesAt = null;  // when the last check that found the listings' changes finished
-// qual: null (all), 'yes' (qualifies), 'no' (doesn't), 'pos' (power of sale)
+// qual: null (all), 'yes' (qualifies), 'no' (doesn't), 'pos' (power of sale), 'below' (under the
+// profile's size, bedrooms or bathrooms: these are left out of every other view)
 const currentFilter = { city: null, qual: null, favOnly: false, sort: 'date' };
 let currentDetailId = null;
 let currentGalleryIndex = 0;
@@ -1312,6 +1314,7 @@ function setListings(all, buyerInfo, checkedAt) {
   // A filter left pointing at a city or group that no longer has listings would show nothing
   if (currentFilter.city && !listings.some(l => (l.city || 'Unknown') === currentFilter.city)) currentFilter.city = null;
   if (!buyer.can_qualify && (currentFilter.qual === 'yes' || currentFilter.qual === 'no')) currentFilter.qual = null;
+  if (currentFilter.qual === 'below' && !listings.some(QUAL_TESTS.below)) currentFilter.qual = null;
   renderAll();
 }
 
@@ -1345,11 +1348,15 @@ const QUAL_TESTS = {
   yes: l => l.qualifies === true,
   no: l => l.qualifies === false,
   pos: l => !!l.pos,
+  below: l => !!l.below_needs,
 };
 const cityOf = l => l.city || 'Unknown';
 const passesFav = l => !currentFilter.favOnly || l.favorited;
 const passesCity = l => !currentFilter.city || cityOf(l) === currentFilter.city;
-const passesQual = l => !currentFilter.qual || QUAL_TESTS[currentFilter.qual](l);
+// A home under the profile's needs shows only under "Below your needs", unless it's a favourite
+const meetsNeeds = l => !l.below_needs || l.favorited;
+const passesQualKey = (l, key) => key === 'below' ? QUAL_TESTS.below(l) : meetsNeeds(l) && (!key || QUAL_TESTS[key](l));
+const passesQual = l => passesQualKey(l, currentFilter.qual);
 
 // Each row's counts follow the other filters, so a chip's number is what tapping it shows
 function renderChips() {
@@ -1364,7 +1371,7 @@ function renderChips() {
     .join('');
 
   const pool = listings.filter(l => passesFav(l) && passesCity(l));
-  const n = key => pool.filter(QUAL_TESTS[key]).length;
+  const n = key => pool.filter(l => passesQualKey(l, key)).length;
   const qualChip = (key, label, cls = '') =>
     `<div class="chip ${cls}${key === currentFilter.qual ? ' active' : ''}" data-qual="${key || ''}" onclick="filterQual(this)">${label}</div>`;
   const chips = [qualChip(null, 'Any budget')];
@@ -1372,6 +1379,7 @@ function renderChips() {
     chips.push(qualChip('yes', `Qualifies (${n('yes')})`, 'yes'), qualChip('no', `Doesn't qualify (${n('no')})`, 'no'));
   }
   if (listings.some(QUAL_TESTS.pos)) chips.push(qualChip('pos', `Power of sale (${n('pos')})`));
+  if (listings.some(QUAL_TESTS.below)) chips.push(qualChip('below', `Below your needs (${n('below')})`));
   $('qualFilters').innerHTML = chips.length > 1 ? chips.join('') : '';
   $('qualFilters').style.display = chips.length > 1 ? '' : 'none';
 }
@@ -1408,6 +1416,10 @@ function qualBadge(l) {
 }
 
 function sortNote(shown) {
+  if (currentFilter.qual === 'below') {
+    const needs = buyer.needs ? ` (${escHtml(buyer.needs)})` : '';
+    return `<div class="sort-note">Homes under your profile's needs${needs}, left out of the other views. Change your needs in Buyer profile.</div>`;
+  }
   if (currentFilter.sort === 'changes') {
     const n = shown.filter(l => l.change).length;
     const when = changesAt ? ` (${formatDate(changesAt)} ${new Date(changesAt).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })})` : '';
@@ -1449,6 +1461,7 @@ function renderListings() {
           <div class="card-price ${st.sold ? 'sold' : ''}">${l.sold
             ? formatPrice(l.sold[1]) + `<span class="bought">Sold ${formatDate(l.sold[0])}</span>`
             : (l.price ? formatPrice(l.price) : 'No price') + boughtTag(l.bought, l.bought_est)}</div>
+          ${l.below_needs ? `<div class="card-below">${l.below_needs.map(escHtml).join('<br>')}</div>` : ''}
           ${l.change && l.change.changes.length ? `<div class="card-change">${l.change.changes.map(escHtml).join('<br>')}</div>` : ''}
           <div class="card-badges">
             ${l.change ? `<span class="badge changed">${l.change.label === 'NEW' ? 'New' : 'Changed'}</span>` : ''}
