@@ -363,33 +363,151 @@ class BrowserWindow:
         return {"cookies": cookies, "origins": [{"origin": o, "localStorage": v} for o, v in origins.items()]}
 
     def close(self) -> None:
-        if self.proc.poll() is None:
+        """Close it as the user would, so the profile is saved; end it if it doesn't close."""
+        if self.proc.poll() is not None:
+            return
+        try:
+            self._ask(self._json("/json/version")["webSocketDebuggerUrl"], "Browser.close")
+        except Exception:
+            pass  # the connection drops as it closes, or it was already going
+        try:
+            self.proc.wait(timeout=15)
+        except Exception:
             self.proc.terminate()
+
+    def loaded(self, site: "Site") -> bool:
+        """Whether a page of the site has finished loading."""
+        for t in self._json("/json/list"):
+            if t.get("type") == "page" and _on_domain(urlparse(t.get("url", "")).netloc, site.domains):
+                result = self._ask(t["webSocketDebuggerUrl"], "Runtime.evaluate", {
+                    "expression": "document.readyState", "returnByValue": True})
+                if (result.get("result") or {}).get("value") == "complete":
+                    return True
+        return False
+
+
+READ_WAIT_SECONDS = 20  # how long the hidden window may take to load the site before it's read
 
 
 def open_sign_in(key: str) -> None:
     """Open the site in the user's browser for them to sign in; returns when they close it.
 
-    While the window is open, the site's sign-in is copied every couple of seconds, so the last
-    copy is the signed-in one however the window gets closed."""
+    The window the user signs in with is the plain browser, with no DevTools connection: Google
+    refuses to sign anyone in to a browser that can be remote-controlled ("Couldn't sign you in.
+    This browser or app may not be secure"), and many sites sign in through Google. Once it is
+    closed, the same profile is opened again out of sight, with the connection, only to copy the
+    site's sign-in from it."""
+    import subprocess
     site = SITES_BY_KEY[key]
     name, exe = installed_browser()
     if not exe:
         raise RuntimeError("No Opera, Chrome or Edge was found on this computer to sign in with")
+    folder = profile_dir(key)
     with claim(key):
-        window = BrowserWindow(exe, profile_dir(key), site.url)
-        latest = None
-        try:
-            while window.is_open():
-                try:
-                    latest = window.storage_state(site)
-                except Exception as e:  # mid-navigation, or closing
-                    logger.debug("Couldn't read %s's sign-in yet: %s", site.name, e)
-                time.sleep(POLL_SECONDS)
-        finally:
-            window.close()
+        folder.mkdir(parents=True, exist_ok=True)
+        _wait_until_closed(folder, timeout=2)
+        if (folder / "lockfile").exists():  # a window on this profile is open already
+            raise Busy(f"A {site.name} window is still open. Close it (click Quit if asked), then try again.")
+        subprocess.Popen([exe, f"--user-data-dir={folder}", *LAUNCH_ARGS, site.url]).wait()
+        _wait_until_closed(folder)
+        latest = read_sign_in(exe, folder, site)
     if latest:
         save_session(key, latest)
+
+
+def _wait_until_closed(folder: Path, timeout: float = 30) -> None:
+    """The browser can outlive its window for a moment; wait until it lets go of the profile."""
+    lock = folder / "lockfile"
+    end = time.monotonic() + timeout
+    while lock.exists() and time.monotonic() < end:
+        try:
+            lock.unlink()  # only possible once no browser holds it
+            return
+        except OSError:
+            time.sleep(0.5)
+
+
+def read_sign_in(exe: str, folder: Path, site: "Site") -> Optional[dict]:
+    """The site's cookies and page storage from its profile, read through a hidden window."""
+    window = BrowserWindow(exe, folder, site.url, extra_args=["--headless=new", "--mute-audio"])
+    try:
+        latest = None
+        end = time.monotonic() + READ_WAIT_SECONDS
+        while time.monotonic() < end:
+            try:
+                if window.loaded(site):
+                    time.sleep(POLL_SECONDS)  # its scripts renew what they keep
+                    latest = window.storage_state(site)
+                    break
+                latest = window.storage_state(site)  # so far, should it never finish
+            except Exception as e:  # still starting, or mid-navigation
+                logger.debug("Couldn't read %s's sign-in yet: %s", site.name, e)
+            time.sleep(POLL_SECONDS)
+        return latest
+    finally:
+        window.close()
+        _wait_until_closed(folder)
+
+
+# --- Keeping sign-ins alive ----------------------------------------------------------------------
+# Some sites' sign-ins run out unless the site is used: condos.ca's lasts 30 days and is renewed
+# by its own pages each visit. Every signed-in site is visited out of sight now and then, and
+# what it renewed is kept, so the user never has to sign in again while the app is used.
+RENEW_EVERY = 3 * 86400      # seconds between visits to a site
+RENEW_CHECK_EVERY = 6 * 3600  # how often the app looks for a site due a visit
+RENEW_FIRST_DELAY = 120       # after the app starts, so it starts quickly
+RENEWED_PREFIX = "site_account_renewed:"  # + key -> when it was last visited (epoch seconds)
+
+
+def renew_sign_ins(now: Optional[float] = None) -> list[str]:
+    """Visit each signed-in site that is due, in a hidden window on its own profile, and keep the
+    sign-in it renews. A site whose window is open is left for next time. Returns the names."""
+    from listingtracker.db import get_state, set_state
+    now = time.time() if now is None else now
+    _, exe = installed_browser()
+    if not exe:
+        return []
+    renewed = []
+    for site in SITES:
+        folder = profile_dir(site.key)
+        if not is_signed_in(site.key) or not folder.is_dir():
+            continue
+        try:
+            last = float(get_state(RENEWED_PREFIX + site.key) or 0)
+        except ValueError:
+            last = 0
+        if now - last < RENEW_EVERY:
+            continue
+        try:
+            with claim(site.key):
+                _wait_until_closed(folder, timeout=2)
+                if (folder / "lockfile").exists():
+                    continue  # the user has it open
+                state = read_sign_in(exe, folder, site)
+        except Busy:
+            continue
+        except Exception as e:
+            logger.warning("Couldn't keep the %s sign-in alive: %s", site.name, e)
+            continue
+        set_state(RENEWED_PREFIX + site.key, str(now))
+        if state and (state["cookies"] or state["origins"]):
+            save_session(site.key, state)
+            renewed.append(site.name)
+    if renewed:
+        logger.info("Kept sign-ins alive: %s", ", ".join(renewed))
+    return renewed
+
+
+def renew_in_background() -> None:
+    def loop():
+        time.sleep(RENEW_FIRST_DELAY)
+        while True:
+            try:
+                renew_sign_ins()
+            except Exception as e:
+                logger.warning("Keeping sign-ins alive failed: %s", e)
+            time.sleep(RENEW_CHECK_EVERY)
+    threading.Thread(target=loop, name="sign-in-renewal", daemon=True).start()
 
 
 def sign_in_status() -> list[dict]:

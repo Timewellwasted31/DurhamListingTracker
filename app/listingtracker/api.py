@@ -1193,6 +1193,8 @@ def main() -> None:
     from listingtracker.savedpages import refresh_in_background
     init_db()
     refresh_in_background()
+    from listingtracker.siteaccounts import renew_in_background
+    renew_in_background()  # site sign-ins kept from running out
     PhoneServer(args.host, args.port, args.https_port, use_upnp=not args.no_upnp).run()
 
 

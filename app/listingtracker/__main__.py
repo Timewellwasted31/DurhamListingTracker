@@ -70,6 +70,8 @@ def main() -> None:
 
     init_db()
     refresh_in_background()
+    from listingtracker.siteaccounts import renew_in_background
+    renew_in_background()  # site sign-ins kept from running out
 
     from listingtracker.ui.main_window import MainWindow
 

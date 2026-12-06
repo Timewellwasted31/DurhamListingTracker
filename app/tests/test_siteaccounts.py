@@ -83,3 +83,31 @@ def test_a_site_profile_is_used_by_one_window_at_a_time():
             pass
     with sa.claim("zolo"):
         pass
+
+
+def test_signed_in_sites_are_visited_now_and_then_to_keep_their_sign_in(tmp_path, monkeypatch):
+    from listingtracker import db
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setattr(db, "SEED_URLS", [])
+    db.init_db()
+    monkeypatch.setattr(sa, "SESSIONS_DIR", tmp_path / "sessions")
+    monkeypatch.setattr(sa, "BROWSER_PROFILE_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(sa, "is_signed_in", lambda k: k in ("condos", "zolo"))
+    monkeypatch.setattr(sa, "installed_browser", lambda: ("Opera", "opera.exe"))
+    sa.profile_dir("condos").mkdir(parents=True)
+    sa.profile_dir("zolo").mkdir(parents=True)
+    (sa.profile_dir("zolo") / "lockfile").write_text("")  # its window is open
+    monkeypatch.setattr(sa, "_wait_until_closed", lambda folder, timeout=30: None)
+    visits = []
+
+    def read(exe, folder, site):
+        visits.append(site.key)
+        return {"cookies": [], "origins": [{"origin": "https://condos.ca",
+                                            "localStorage": [{"name": "token", "value": "new"}]}]}
+    monkeypatch.setattr(sa, "read_sign_in", read)
+
+    assert sa.renew_sign_ins(now=1_000_000) == ["Condos.ca"]
+    assert visits == ["condos"]  # not zolo, whose window is open, nor sites not signed in
+    assert sa.load_session("condos")["origins"][0]["localStorage"][0]["value"] == "new"
+    assert sa.renew_sign_ins(now=1_000_000 + 3600) == []  # not due again yet
+    assert sa.renew_sign_ins(now=1_000_000 + sa.RENEW_EVERY) == ["Condos.ca"]
