@@ -99,10 +99,89 @@ class CondosAdapter(SiteAdapter):
                           r'(?:Year\s*Built|Built\s*in|Completed)\s*:?\s*(\d{4})')
         )
         result["site_estimate"] = None
+        record = self._own_record(html, url)
+        if record:
+            result.update(self._from_record(record))
         if self._detect_power_of_sale(html):
             result["power_of_sale"] = True
         result["parse_errors"] = "; ".join(errors) if errors else None
         return result
+
+    @staticmethod
+    def _own_record(html: str, url: str = "") -> Optional[dict]:
+        """The listing's own data, which the page carries as JSON ("message":"success","data":{…});
+        None when the page has none or it's another home's (its MLS number isn't the link's)."""
+        import json
+        i = html.find('"message":"success","data":{')
+        if i < 0:
+            return None
+        try:
+            record, _ = json.JSONDecoder().raw_decode(html, html.index("{", i + 10))
+        except ValueError:
+            return None
+        link_mls = re.search(r"-([A-Z]?\d{7,})/?$", url or "")
+        if not isinstance(record, dict) or (link_mls and record.get("mls_number") != link_mls.group(1)):
+            return None
+        return record
+
+    @staticmethod
+    def _from_record(rec: dict) -> dict:
+        """The listing's details from its own data, by the app's field names. Only what the data
+        gives: the text patterns' readings stay for the rest."""
+        from datetime import date
+        out = {}
+
+        def num(v, kind=float):
+            try:
+                return kind(float(v)) if v not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+
+        if num(rec.get("asking_price")):
+            out["list_price"] = num(rec["asking_price"])
+        if num(rec.get("maintenance_fee")):
+            out["maintenance_fee"] = num(rec["maintenance_fee"])
+        if num(rec.get("tax")):
+            out["taxes_annual"] = num(rec["tax"])
+        beds = str(rec.get("bed_type") or "").strip()
+        if beds.lower() == "studio":
+            out["beds"] = 0
+        elif re.match(r"\d", beds):  # "1+1" is a bedroom and a den
+            out["beds"] = int(re.match(r"\d+", beds).group())
+        if num(rec.get("bathrooms"), int):
+            out["baths"] = num(rec["bathrooms"], int)
+        if num(rec.get("sqft_min"), int) or num(rec.get("sqft_max"), int):
+            out["sqft_min"], out["sqft_max"] = num(rec.get("sqft_min"), int), num(rec.get("sqft_max"), int)
+        if rec.get("brokerage"):
+            out["broker"] = rec["brokerage"]
+        if rec.get("exposure"):
+            out["exposure"] = rec["exposure"]
+        # condos.ca labels any balcony or patio "Balcony, Patio"; has_balcony says whether there's one
+        if rec.get("has_balcony") is not None:
+            out["outdoor_space"] = out["balcony"] = "Balcony or patio" if rec["has_balcony"] else "None"
+        kind = (rec.get("locker_type") or "").strip()
+        if rec.get("has_locker"):
+            out["locker"] = kind if kind and kind != "None" else "Yes"
+        elif rec.get("has_locker") == 0:
+            out["locker"] = "None"
+        spots = num(rec.get("parking_spots"), int)
+        if spots is not None:
+            kind = (rec.get("parking_type") or "").strip()
+            out["parking"] = ("None" if spots == 0 else f"{spots} space{'s' if spots != 1 else ''}"
+                              + (f", {kind}" if kind and kind not in ("None", "Other") else ""))
+        if rec.get("date_available"):
+            out["possession_date"] = rec["date_available"]  # "Flexible", "Immediate", "60-89 days", a date
+        if rec.get("ensuite_laundry") is not None:
+            out["ensuite_laundry"] = "Yes" if rec["ensuite_laundry"] else "No"
+        listed = str(rec.get("entry_date") or "")[:10]
+        if re.match(r"\d{4}-\d{2}-\d{2}$", listed):
+            out["list_date"] = listed  # when it went on MLS: days on market count from here
+            out["days_on_market"] = max(0, (date.today() - date.fromisoformat(listed)).days)
+        age = str(rec.get("building_age") or "").strip()
+        if age.isdigit():  # a range ("0-5") gives no year
+            year = int(listed[:4]) if listed else date.today().year
+            out["year_built"] = year - int(age)
+        return out
 
     @staticmethod
     def _fee_includes(html: str) -> Optional[str]:

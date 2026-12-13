@@ -23,11 +23,16 @@ logger = logging.getLogger(__name__)
 #   5: what the maintenance fee covers, read properly on Strata and condos.ca
 #   6: condos.ca status from the listing's header (sold ones read as for sale); photos of other
 #      homes shown on a listing's page removed
-PAGE_DATA_VERSION = 6
+#   7: condos.ca read from the listing's own data: list date (days on market), balcony, exposure,
+#      locker, parking, possession, ensuite laundry, building age
+PAGE_DATA_VERSION = 7
 STATE_KEY = "page_data_version"
 # Sites whose status reading improved, so a listing's latest status is re-read from its saved page
 # (only these: an older page from another site can read differently for other reasons)
 STATUS_REREAD = {"condos.ca"}
+# Sites whose page details (balcony, exposure, locker…) are now read better: a listing's blank
+# details are filled from its saved page
+DETAILS_REREAD = {"condos.ca"}
 
 
 def newest_pages() -> dict[int, tuple[str, Path]]:
@@ -52,7 +57,7 @@ def refresh(force: bool = False) -> dict[str, int]:
     from listingtracker.fetcher import get_adapter_for_url
 
     filled = {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0, "fee inclusions": 0,
-              "statuses": 0, "other homes' photos removed": 0}
+              "statuses": 0, "other homes' photos removed": 0, "details": 0}
     if not force and db.get_state(STATE_KEY) == str(PAGE_DATA_VERSION):
         return filled
     filled["other homes' photos removed"] = db.drop_other_homes_pictures()
@@ -81,6 +86,8 @@ def refresh(force: bool = False) -> dict[str, int]:
             if "fee_includes" in parsed:  # replaces what older readers took, junk included
                 db.set_fee_includes(listing_id, parsed["fee_includes"] or None)
                 filled["fee inclusions"] += bool(parsed["fee_includes"])
+            if adapter.site_name in DETAILS_REREAD:
+                filled["details"] += bool(db.fill_missing_fields(listing_id, parsed))
             # The status, when this page is the listing's latest check and now reads differently
             snap = latest.get(listing_id)
             status = parsed.get("status")

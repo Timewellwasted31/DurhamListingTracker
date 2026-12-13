@@ -1193,6 +1193,29 @@ def fill_missing_property_type(listing_id: int, property_type: str) -> None:
         conn.commit()
 
 
+FILLABLE_FIELDS = ("outdoor_space", "balcony", "exposure", "locker", "parking", "possession_date",
+                   "ensuite_laundry", "year_built", "days_on_market", "maintenance_fee", "broker")
+
+
+def fill_missing_fields(listing_id: int, values: dict) -> int:
+    """Fill the latest snapshot's empty details (FILLABLE_FIELDS) from values; what it already
+    has is kept. Returns how many fields were filled."""
+    values = {k: v for k, v in values.items() if k in FILLABLE_FIELDS and v not in (None, "")}
+    if not values:
+        return 0
+    filled = 0
+    with _connect() as conn:
+        for field, value in values.items():  # names from FILLABLE_FIELDS only
+            filled += conn.execute(
+                f"UPDATE snapshots SET {field} = ? WHERE id = "
+                "(SELECT MAX(id) FROM snapshots WHERE listing_id = ?) "
+                f"AND ({field} IS NULL OR {field} = '')",
+                (value, listing_id),
+            ).rowcount
+        conn.commit()
+    return filled
+
+
 def set_fee_includes(listing_id: int, fee_includes: Optional[str]) -> None:
     """Set what the latest snapshot says the maintenance fee covers."""
     with _connect() as conn:

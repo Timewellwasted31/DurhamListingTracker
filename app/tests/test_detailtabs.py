@@ -55,3 +55,4 @@ def test_value_lists_every_weighted_part():
 def test_clean_field_reads_structured_values():
     assert detailtabs.clean_field('[{"name": "Maintenance fee includes Heat"}]') == "Heat"
     assert detailtabs.sanitize_exposure("West") == "West"
+    assert detailtabs.sanitize_exposure("nw") == "NW"  # condos.ca writes "NW"; not "Nw"

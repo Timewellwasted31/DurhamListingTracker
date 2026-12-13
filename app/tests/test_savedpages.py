@@ -57,7 +57,7 @@ def test_refresh_fills_each_kind_of_data_a_page_has(env):
     bare = env("https://example.com/2", "nothing")
     assert savedpages.refresh() == {"price history": 1, "earlier sales": 1, "photos": 1, "area sales": 0,
                                     "fee inclusions": 0, "statuses": 0,
-                                    "other homes' photos removed": 0}
+                                    "other homes' photos removed": 0, "details": 0}
     assert len(db.get_listing_images(full)) == 2
     assert db.get_price_histories(full)[full][0] == "2026-06-01"
     assert db.get_past_sales() == {full: [("2015-05-11", 338800.0)]}
@@ -75,7 +75,7 @@ def test_refresh_runs_once_per_version(env, monkeypatch):
     assert savedpages.refresh()["photos"] == 1
     assert savedpages.refresh() == {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0,
                                     "fee inclusions": 0, "statuses": 0,
-                                    "other homes' photos removed": 0}
+                                    "other homes' photos removed": 0, "details": 0}
     monkeypatch.setattr(savedpages, "PAGE_DATA_VERSION", savedpages.PAGE_DATA_VERSION + 1)
     env("https://example.com/2", "photos")
     assert savedpages.refresh()["photos"] == 1  # a new version reads every page again
@@ -101,3 +101,20 @@ def test_refresh_replaces_what_older_readers_took_for_the_fee_inclusions(env):
     assert db.get_latest_snapshot(read).fee_includes == "Heat, Water"
     assert db.get_latest_snapshot(silent).fee_includes is None
     assert db.get_latest_snapshot(untouched).fee_includes == "Water"
+
+
+def test_refresh_fills_condos_ca_details_left_blank(env, monkeypatch):
+    """condos.ca details the old reader missed are filled in; ones already known are kept."""
+    class CondosStub(StubAdapter):
+        site_name = "condos.ca"
+
+        def parse(self, html, url=""):
+            return {"exposure": "S", "locker": "Owned", "parking": "1 space", "list_price": 1.0}
+
+    monkeypatch.setattr("listingtracker.fetcher.get_adapter_for_url", lambda url: CondosStub())
+    lid = env("https://condos.ca/x", "page")
+    db.fill_missing_fields(lid, {"locker": "Exclusive"})
+    assert savedpages.refresh()["details"] == 1
+    snap = db.get_latest_snapshot(lid)
+    assert (snap.exposure, snap.locker, snap.parking) == ("S", "Exclusive", "1 space")
+    assert snap.list_price == 500000.0  # only the blank details, nothing else

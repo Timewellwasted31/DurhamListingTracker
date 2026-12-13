@@ -101,7 +101,7 @@ def sanitize_exposure(raw: Optional[str]) -> str:
         return "—"
     valid = re.findall(r'\b(North|South|East|West|N|S|E|W|NE|NW|SE|SW)\b', cleaned, re.IGNORECASE)
     if valid:
-        return ", ".join(v.title() for v in valid)
+        return ", ".join(v.upper() if len(v) <= 2 else v.title() for v in valid)  # "NW", "West"
     return cleaned[:30]
 
 
