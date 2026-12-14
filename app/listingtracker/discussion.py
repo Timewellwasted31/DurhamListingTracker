@@ -81,16 +81,30 @@ def _check_price(price) -> float:
     return round(float(price))
 
 
-def set_offer(listing_id: int, author_id: str, author: str, price, note: str = "") -> None:
-    """Set or change one suggestion: the official one (author_id OFFICIAL) or a person's own."""
+def _check_down(down, price: float) -> Optional[float]:
+    if down is None:
+        return None
+    if isinstance(down, bool) or not isinstance(down, (int, float)):
+        raise ValueError("The down payment should be a number")
+    if not 0 < down < price:
+        raise ValueError("The down payment should be less than the offer")
+    return round(float(down))
+
+
+def set_offer(listing_id: int, author_id: str, author: str, price, note: str = "",
+              down=None) -> None:
+    """Set or change one suggestion: the official one (author_id OFFICIAL) or a person's own.
+    down: the down payment it was tried with in the Offer tab (None when it's only a price; a
+    changed price without one drops the old one, which was for the old price)."""
     price = _check_price(price)
+    down = _check_down(down, price)
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO offer_suggestions (listing_id, author_id, author, price, note, updated) "
-            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (listing_id, author_id) DO UPDATE SET "
+            "INSERT INTO offer_suggestions (listing_id, author_id, author, price, note, updated, down) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (listing_id, author_id) DO UPDATE SET "
             "author = excluded.author, price = excluded.price, note = excluded.note, "
-            "updated = excluded.updated",
-            (listing_id, author_id, author, price, (note or "").strip()[:MAX_NOTE], _now()))
+            "updated = excluded.updated, down = excluded.down",
+            (listing_id, author_id, author, price, (note or "").strip()[:MAX_NOTE], _now(), down))
         conn.commit()
 
 
@@ -105,7 +119,7 @@ def offers(listing_id: int) -> tuple[Optional[dict], list[dict]]:
     """(the official suggestion or None, everyone else's), each compared with the official one."""
     with _connect() as conn:
         rows = [dict(r) for r in conn.execute(
-            "SELECT author_id, author, price, note, updated FROM offer_suggestions "
+            "SELECT author_id, author, price, note, updated, down FROM offer_suggestions "
             "WHERE listing_id = ? ORDER BY updated", (listing_id,))]
     official = next((r for r in rows if r["author_id"] == OFFICIAL), None)
     others = [r for r in rows if r["author_id"] != OFFICIAL]

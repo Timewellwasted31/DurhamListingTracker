@@ -1040,7 +1040,9 @@ class DetailPane(QWidget):
 
         # What you and the people you share with suggest offering
         from listingtracker.ui.discussion_panel import OfferSuggestions
-        layout.addWidget(OfferSuggestions(snap.listing_id, snap.list_price or 0))
+        layout.addWidget(OfferSuggestions(snap.listing_id, snap.list_price or 0,
+                                          details=self._suggestion_details,
+                                          try_offer=self._try_suggested_offer))
 
         layout.addStretch()
         return w
@@ -1230,7 +1232,7 @@ class DetailPane(QWidget):
                 "QPushButton:hover { background: #3a6027; border-color: #66bb6a; }"
             )
             self._suggest_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            self._suggest_btn.clicked.connect(self._apply_suggested_offer)
+            self._suggest_btn.clicked.connect(lambda: self._apply_suggested_offer())
             suggest_row.addWidget(self._suggest_btn)
         suggest_row.addStretch()
         layout.addLayout(suggest_row)
@@ -1425,12 +1427,31 @@ class DetailPane(QWidget):
                                         prices=self._prices,
                                         estimate=getattr(self, "_seller_estimate", None))
 
-    def _apply_suggested_offer(self):
-        """Set the offer slider to the computed suggested price."""
-        if not hasattr(self, '_suggested_offer_price') or not self._suggested_offer_price:
+    def _suggestion_details(self, price: float, down=None) -> dict:
+        """What a suggested offer comes to with these finances (see detailtabs.suggestion_details)."""
+        from listingtracker.profiles import rate_options
+        cfg = self._listing_cfg()
+        rates = rate_options(self._profile, cfg.contract_rate, cfg.amortization_years)
+        return detailtabs.suggestion_details(self._snapshots[-1], price, down, cfg, rates)
+
+    def _try_suggested_offer(self, price: float, down=None):
+        """The Offer tab, set to a suggestion's price and down payment."""
+        if not hasattr(self, "_offer_slider"):
+            return
+        self._apply_suggested_offer(int(price), int(down) if down else None)
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i) == "Offer":
+                self.tabs.setCurrentIndex(i)
+                break
+
+    def _apply_suggested_offer(self, suggested: Optional[int] = None, down: Optional[int] = None):
+        """Set the offer slider to the computed suggested price (or the given one, with its down
+        payment)."""
+        if suggested is None:
+            suggested = getattr(self, "_suggested_offer_price", None)
+        if not suggested:
             return
         price = self._offer_list_price
-        suggested = self._suggested_offer_price
         pct = int(suggested / price * 100) if price > 0 else 95
 
         self._slider_updating = True
@@ -1441,6 +1462,11 @@ class DetailPane(QWidget):
         self._offer_slider.blockSignals(False)
         self._offer_pct_spin.blockSignals(False)
         self._sync_dp_range(suggested)
+        if down:
+            self._dp_slider.blockSignals(True)
+            self._dp_slider.setValue(down)  # kept within what the price allows
+            self._dp_slider.blockSignals(False)
+            self._sync_dp_range(suggested)
         self._slider_updating = False
         self._recalc_offer()
 

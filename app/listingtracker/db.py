@@ -16,7 +16,7 @@ from listingtracker.adapters.base import clean_text
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -176,6 +176,7 @@ CREATE TABLE IF NOT EXISTS offer_suggestions (
     price REAL NOT NULL,
     note TEXT NOT NULL DEFAULT '',
     updated TEXT NOT NULL,
+    down REAL,  -- the down payment it was tried with in the Offer tab; NULL when only a price
     PRIMARY KEY (listing_id, author_id)
 );
 
@@ -308,6 +309,12 @@ def init_db() -> None:
                 conn.execute("UPDATE schema_version SET version = 6")
                 conn.commit()
                 logger.info("Migrated database to version 6")
+                current = 6
+            if current < 7:
+                _migrate_v6_to_v7(conn)
+                conn.execute("UPDATE schema_version SET version = 7")
+                conn.commit()
+                logger.info("Migrated database to version 7")
 
 
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
@@ -367,6 +374,14 @@ def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_comparables_favorite ON comparables(favorite_id);
     """)
+    conn.commit()
+
+
+def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
+    """A suggested offer keeps the down payment it was tried with."""
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(offer_suggestions)").fetchall()}
+    if "down" not in existing:
+        conn.execute("ALTER TABLE offer_suggestions ADD COLUMN down REAL")
     conn.commit()
 
 

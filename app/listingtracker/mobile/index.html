@@ -687,6 +687,15 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
 .sugg .price { font-size: 17px; font-weight: 700; }
 .sugg .who { font-size: 12px; color: var(--text2); }
 .sugg .vs { font-size: 12px; font-weight: 700; }
+.sugg.tappable { cursor: pointer; }
+.sugg .open-hint { font-size: 11px; color: #81d4fa; margin-top: 4px; }
+.sugg-details { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; cursor: default; }
+.sugg-details .fig-table td { padding: 3px 0; font-size: 13px; }
+.sugg-details .fig-table td.key { color: var(--text2); padding-right: 10px; }
+.sugg-details .fig-table tr.total td { color: #81d4fa; font-weight: 700; font-size: 14px; }
+.sugg-details .fig-table tr.good td:last-child { color: var(--green); }
+.sugg-details .fig-table tr.bad td:last-child { color: var(--red); }
+.sugg-details .rates { font-size: 12px; color: var(--text2); margin-top: 6px; }
 .sugg .note, .cmt .text { font-size: 13px; margin-top: 4px; white-space: pre-wrap; word-break: break-word; }
 .mini-btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .mini-btn { padding: 6px 12px; border-radius: 6px; font-size: 12px; font-weight: 700; background: var(--surface2);
@@ -2231,14 +2240,20 @@ function offerFetchSoon() {
 
 // ------ Suggested offers (Budget tab) ------
 // An Admin sets the suggested offer; each Peer may suggest their own, shown against it; everyone
-// sees them. Only prices and notes: nothing of anyone's finances.
+// sees them. Only prices and notes: nothing of anyone's finances. Tapping one (not on a Viewer's
+// phone) opens what it comes to with the buyer's finances: down payment, mortgage, monthly cost.
 let offerSugg = null, offerEditing = '';
+let suggOpen = null;     // the opened suggestion's key
+const suggDetails = {};  // key -> its details from the computer, or 'loading' / 'failed'
+let suggCards = [];      // the shown suggestions in order: {key, price, down}, for tapping
+const suggKey = (o, official) => (official ? 'o' : 's') + '|' + o.author + '|' + o.price + '|' + (o.down || '');
 
 async function loadOfferSuggestions(id) {
   try {
     const o = await apiFetch(`/api/listings/${id}/offers`);
     if (id !== currentDetailId) return;
     offerSugg = o;
+    suggOpen = null;
     renderOfferSuggestions();
   } catch(e) {
     if ($('offerSuggestions')) $('offerSuggestions').innerHTML = '<div class="afford-note">Couldn\'t load the suggested offers.</div>';
@@ -2254,11 +2269,60 @@ function offerCard(o, official) {
     vs = d === 0 ? '<span class="vs" style="color:var(--text2)">Same as suggested</span>'
       : `<span class="vs" style="color:${d > 0 ? 'var(--orange)' : 'var(--green)'}">${d > 0 ? '+' : '&minus;'}${money(Math.abs(d))} (${d > 0 ? '+' : '&minus;'}${Math.abs(o.vs_official.pct)}%) vs suggested</span>`;
   }
-  return `<div class="sugg${official ? ' official' : ''}">
+  const canOpen = document.body.dataset.role !== 'viewer' && ask;
+  const key = suggKey(o, official), open = canOpen && suggOpen === key;
+  const i = suggCards.push({ key, price: o.price, down: o.down || 0 }) - 1;
+  return `<div class="sugg${official ? ' official' : ''}${canOpen ? ' tappable' : ''}"${canOpen ? ` onclick="toggleSuggDetails(${i})"` : ''}>
     <div class="top"><span class="price">${money(o.price)}${ofAsk}</span>${vs}</div>
     <div class="who">${official ? 'Suggested offer' : 'Suggestion'} by ${escHtml(o.author)}${o.mine ? ' (you)' : ''} &middot; ${escHtml((o.updated || '').slice(0, 10))}</div>
     ${o.note ? `<div class="note">${escHtml(o.note)}</div>` : ''}
+    ${canOpen && !open ? '<div class="open-hint">Tap for the down payment, monthly cost and more &#9662;</div>' : ''}
+    ${open ? suggDetailsHtml(key, o.price, o.down || 0) : ''}
   </div>`;
+}
+
+function suggDetailsHtml(key, price, down) {
+  const d = suggDetails[key];
+  let body;
+  if (!d || d === 'loading') body = '<div class="afford-note">Working it out&hellip;</div>';
+  else if (d === 'failed') body = '<div class="afford-note">Couldn\'t work out the figures. Tap the offer to try again.</div>';
+  else {
+    const row = r => `<tr class="${escHtml(r[2] || '')}"><td class="key">${escHtml(r[0])}</td><td>${escHtml(r[1])}</td></tr>`;
+    body = `<table class="fig-table">${d.rows.map(row).join('')}</table>`
+      + (d.rates ? `<div class="rates">${d.rates.map(escHtml).join('<br>')}</div>` : '')
+      + (d.down_note ? `<div class="afford-note">${escHtml(d.down_note)}</div>` : '')
+      + `<div class="mini-btns"><button class="mini-btn go" onclick="event.stopPropagation(); trySuggestion(${price}, ${down})">Try it in the Offer tab</button></div>`;
+  }
+  return `<div class="sugg-details" onclick="event.stopPropagation()">${body}</div>`;
+}
+
+async function toggleSuggDetails(i) {
+  const { key, price, down } = suggCards[i];
+  if (suggOpen === key) { suggOpen = null; renderOfferSuggestions(); return; }
+  suggOpen = key;
+  const id = currentDetailId;
+  if (!suggDetails[key] || suggDetails[key] === 'failed') {
+    suggDetails[key] = 'loading';
+    renderOfferSuggestions();
+    try {
+      suggDetails[key] = await apiFetch(`/api/listings/${id}/offers/details?price=${price}${down ? `&down=${down}` : ''}`);
+    } catch(e) {
+      suggDetails[key] = 'failed';
+    }
+    if (id !== currentDetailId) return;
+  }
+  renderOfferSuggestions();
+}
+
+// The Offer tab, set to a suggestion's price and down payment, to change from there
+function trySuggestion(price, down) {
+  showTab('offer');
+  if (!$('offerRange')) return;
+  if (down) {  // the slider's ends are for the offer it opened with until the computer answers
+    const dr = $('downRange');
+    dr.min = 0; dr.max = Math.max(+dr.max, down); dr.value = down;
+  }
+  offerShow(price);
 }
 
 function offerForm(kind, current) {
@@ -2282,6 +2346,7 @@ function renderOfferSuggestions() {
   const o = offerSugg;
   if (!el || !o) return;
   const mine = o.suggestions.find(x => x.mine);
+  suggCards = [];
   let html = '<div class="tab-head">Suggested Offers</div>';
   if (offerEditing === 'official') html += offerForm('official', o.official);
   else if (o.official) html += offerCard(o.official, true);
@@ -2302,7 +2367,7 @@ function renderOfferSuggestions() {
   el.innerHTML = html;
 }
 
-async function saveOfferSuggestion(kind, price, note) {
+async function saveOfferSuggestion(kind, price, note, down) {
   if (price == null) {
     price = Math.round(parseFloat($('suggPrice').value));
     note = $('suggNote').value;
@@ -2310,7 +2375,7 @@ async function saveOfferSuggestion(kind, price, note) {
   if (!(price >= 1000)) { alert('Enter the offer in dollars.'); return; }
   try {
     offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers/${kind}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price, note: note || '' }) });
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price, note: note || '', down: down || null }) });
     offerEditing = '';
     renderOfferSuggestions();
   } catch(e) {
@@ -2330,12 +2395,12 @@ async function removeOfferSuggestion(kind) {
 
 // From the Offer tab: the offer set there becomes a suggestion, then the Budget tab shows it
 async function useTriedOffer(kind) {
-  const offer = offerNow;
+  const offer = offerNow, down = $('downRange') ? +$('downRange').value : null;
   if (!offerSugg) {
     try { offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers`); } catch(e) {}
   }
   const current = offerSugg && (kind === 'official' ? offerSugg.official : offerSugg.suggestions.find(x => x.mine));
-  await saveOfferSuggestion(kind, offer, current ? current.note : '');
+  await saveOfferSuggestion(kind, offer, current ? current.note : '', down);
   showTab('budget');
 }
 

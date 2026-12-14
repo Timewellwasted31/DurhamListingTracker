@@ -583,6 +583,47 @@ def offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig,
     return out
 
 
+def suggestion_details(snap: Snapshot, price: float, down: Optional[float], cfg: FinanceConfig,
+                       rates: Optional[list[dict]] = None) -> dict:
+    """What a suggested offer comes to, for opening it: {"rows": [(label, value, tone)],
+    "rates": [one line per mortgage rate] when there's more than one, "down_note"}. The down
+    payment is the one it was suggested with, or the least allowed (where the Offer tab starts).
+    tone: "" or "total" (the monthly all-in), "good" or "bad"."""
+    from listingtracker.profiles import rate_label
+    f = offer_figures(snap, price, down or 0, cfg, rates)
+    money = lambda n: f"${n:,.0f}"  # noqa: E731
+    ask = snap.list_price or 0
+    rows = [("Offer", money(f["offer"]) + (f" ({f['offer'] / ask * 100:.1f}% of asking)" if ask else ""), "")]
+    if ask:
+        rows.append(("Under asking" if f["savings"] >= 0 else "Over asking",
+                     money(abs(f["savings"])), "good" if f["savings"] > 0 else "bad" if f["savings"] < 0 else ""))
+    rows.append(("Down payment", f"{money(f['down'])} ({f['down'] / f['offer'] * 100:.1f}%)", ""))
+    rows.append(("Mortgage", money(f["mortgage"]), ""))
+    if f["cmhc"] > 0:
+        rows.append(("CMHC insurance (in the mortgage)", money(f["cmhc"]), ""))
+    picked = f["rates"][f["picked"]] if f.get("rates") else None
+    rows.append(("Rate", (f"{rate_label(picked)}, " if picked else "")
+                 + f"{f['rate_pct']:.2f}%, {f['amortization']}-yr amortization", ""))
+    rows.append(("Mortgage payment", money(f["monthly_pi"]) + "/mo", ""))
+    other = f["monthly_total"] - f["monthly_pi"] - (f["monthly_utilities"] or 0)
+    if other > 0.5:
+        rows.append(("Fees, taxes and insurance", money(other) + "/mo", ""))
+    if f.get("monthly_utilities"):
+        rows.append(("Utilities (est.)", money(f["monthly_utilities"]) + "/mo", ""))
+    rows.append(("Monthly all-in", money(f["monthly_total"]) + "/mo", "total"))
+    ltt = f["land_transfer_tax"] - (f.get("ftb_rebate") or 0)
+    rows.append(("Land transfer tax", money(ltt) + (" (after the first-time buyer rebate)" if f.get("ftb_rebate") else ""), ""))
+    cash = f["cash_after_close"]
+    rows.append(("Cash left after closing", (MINUS if cash < 0 else "") + money(abs(cash)), "bad" if cash < 0 else ""))
+    rows.append(("Total interest", money(f["total_interest"]), ""))
+    out = {"rows": rows,
+           "down_note": None if down else "At the least down payment allowed: this offer was suggested without one."}
+    if f.get("rates") and len(f["rates"]) > 1:
+        out["rates"] = [f"{rate_label(r)} {r['rate_pct']:.2f}%: {money(r['monthly_total'])}/mo all-in"
+                        + (" (main)" if r["main"] else "") for r in f["rates"]]
+    return out
+
+
 def _rate_figures(snap: Snapshot, figures: dict, cfg: FinanceConfig, r: dict) -> dict:
     """One mortgage rate's payments for the offer: monthly, and what the term comes to."""
     rcfg = replace(cfg, contract_rate=r["rate"], amortization_years=r["amortization"])

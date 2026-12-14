@@ -103,6 +103,7 @@ def test_who_may_call_what():
     assert t[(("PUT",), "/api/listings/{listing_id}/offers/official")] == "admin"
     assert t[(("DELETE",), "/api/listings/{listing_id}/offers/official")] == "admin"
     assert t[(("PUT",), "/api/listings/{listing_id}/offers/mine")] == "peer"
+    assert t[(("GET",), "/api/listings/{listing_id}/offers/details")] == "peer"  # finances
 
 
 def test_deleting_a_listing_removes_its_comments_and_offers(listing):

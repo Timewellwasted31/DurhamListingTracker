@@ -750,6 +750,27 @@ def get_offers(listing_id: int, request: Request, _=Depends(verify_api_key)):
     return _offers_view(listing_id, request)
 
 
+@app.get("/api/listings/{listing_id}/offers/details")
+def offer_suggestion_details(listing_id: int, price: float, down: Optional[float] = None,
+                             _=Depends(require("peer"))):
+    """What a suggested offer comes to with the buyer's finances (down payment, mortgage, monthly
+    cost, closing), for opening it. Like the Offer tab, not for Viewers."""
+    from listingtracker import detailtabs
+    from listingtracker.db import get_latest_snapshot, get_listing_by_id
+    from listingtracker.utilitycosts import cfg_for
+
+    snap = get_latest_snapshot(listing_id)
+    if not snap or not snap.list_price:
+        raise HTTPException(status_code=404, detail="No price for this listing")
+    if not 1_000 <= price <= 100_000_000:
+        raise HTTPException(status_code=400, detail="The offer is out of range")
+    cfg, profile = _buyer()
+    lst = get_listing_by_id(listing_id)
+    cfg = cfg_for(cfg, snap, lst.city if lst else "")
+    return detailtabs.suggestion_details(snap, price, down if down and down > 0 else None, cfg,
+                                         _rates(cfg, profile))
+
+
 async def _set_offer(listing_id: int, request: Request, author_id: str) -> dict:
     from listingtracker import discussion
     _listing_or_404(listing_id)
@@ -758,7 +779,8 @@ async def _set_offer(listing_id: int, request: Request, author_id: str) -> dict:
     if not isinstance(note, str):
         raise HTTPException(status_code=400, detail="The note should be text")
     try:
-        discussion.set_offer(listing_id, author_id, _who(request)[2], body.get("price"), note)
+        discussion.set_offer(listing_id, author_id, _who(request)[2], body.get("price"), note,
+                             body.get("down"))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
     return _offers_view(listing_id, request)

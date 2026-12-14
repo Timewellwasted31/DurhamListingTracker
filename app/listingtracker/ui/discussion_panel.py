@@ -8,8 +8,8 @@ from html import escape
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
-    QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
+    QSpinBox, QVBoxLayout, QWidget,
 )
 
 from listingtracker import accesskeys, discussion
@@ -39,21 +39,92 @@ def _button(text: str, slot) -> QPushButton:
     return b
 
 
-class OfferSuggestions(QWidget):
-    """The suggested offer for a listing, and each Peer's own compared with it."""
+_TONES = {"total": "color: #81d4fa; font-size: 13px; font-weight: bold;",
+          "good": "color: #66bb6a; font-size: 12px;", "bad": "color: #ef5350; font-size: 12px;",
+          "": "color: #e0e0e0; font-size: 12px;"}
 
-    def __init__(self, listing_id: int, list_price: float, parent=None):
+
+class _ClickFrame(QFrame):
+    """A card that opens or closes when clicked (clicks on its buttons stay theirs)."""
+
+    def __init__(self, on_click=None):
+        super().__init__()
+        self._on_click = on_click
+        if on_click:
+            self.setCursor(Qt.PointingHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        if self._on_click and event.button() == Qt.LeftButton:
+            self._on_click()
+        super().mouseReleaseEvent(event)
+
+
+class OfferSuggestions(QWidget):
+    """The suggested offer for a listing, and each Peer's own compared with it. With details
+    (price, down -> detailtabs.suggestion_details), clicking one opens what it comes to: down
+    payment, mortgage, monthly cost, closing; try_offer(price, down) shows it in the Offer tab."""
+
+    def __init__(self, listing_id: int, list_price: float, parent=None, details=None, try_offer=None):
         super().__init__(parent)
         self.listing_id = listing_id
         self.list_price = list_price or 0
+        self._details = details if self.list_price else None
+        self._try_offer = try_offer
+        self._open = None  # the opened suggestion's key
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 8, 0, 0)
         self._layout.setSpacing(6)
         self._editing = False
         self.refresh()
 
+    @staticmethod
+    def _key(s: dict, official: bool) -> tuple:
+        return official, s["author"], s["price"], s.get("down")
+
+    def _toggle(self, key):
+        self._open = None if self._open == key else key
+        self.refresh()
+
+    def _details_box(self, s: dict) -> QWidget:
+        box = QWidget()
+        box.setStyleSheet("background: transparent;")
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 6, 0, 0)
+        v.setSpacing(4)
+        try:
+            d = self._details(s["price"], s.get("down"))
+        except Exception:  # extra information: never let it break the tab
+            err = QLabel("Couldn't work out the figures.")
+            err.setStyleSheet("color: #999; font-size: 12px;")
+            v.addWidget(err)
+            return box
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(2)
+        grid.setColumnStretch(1, 1)
+        for i, (label, value, tone) in enumerate(d["rows"]):
+            k = QLabel(label)
+            k.setStyleSheet("color: #999; font-size: 12px;")
+            val = QLabel(value)
+            val.setStyleSheet(_TONES.get(tone, _TONES[""]))
+            grid.addWidget(k, i, 0)
+            grid.addWidget(val, i, 1)
+        v.addLayout(grid)
+        for text in ([" · ".join(d["rates"])] if d.get("rates") else []) + ([d["down_note"]] if d.get("down_note") else []):
+            note = QLabel(text)
+            note.setWordWrap(True)
+            note.setStyleSheet("color: #999; font-size: 11px;")
+            v.addWidget(note)
+        if self._try_offer:
+            row = QHBoxLayout()
+            row.addWidget(_button("Try it in the Offer tab", lambda: self._try_offer(s["price"], s.get("down"))))
+            row.addStretch()
+            v.addLayout(row)
+        return box
+
     def _card(self, s: dict, official: bool) -> QFrame:
-        frame = QFrame()
+        key = self._key(s, official)
+        frame = _ClickFrame((lambda: self._toggle(key)) if self._details else None)
         frame.setObjectName("sugg")
         frame.setStyleSheet(_OFFICIAL if official else _CARD)
         v = QVBoxLayout(frame)
@@ -78,6 +149,12 @@ class OfferSuggestions(QWidget):
             note.setWordWrap(True)
             note.setStyleSheet("font-size: 12px;")
             v.addWidget(note)
+        if self._details and self._open == key:
+            v.addWidget(self._details_box(s))
+        elif self._details:
+            hint = QLabel("Click for the down payment, monthly cost and more ▾")
+            hint.setStyleSheet("color: #81d4fa; font-size: 11px;")
+            v.addWidget(hint)
         return frame
 
     def refresh(self):
