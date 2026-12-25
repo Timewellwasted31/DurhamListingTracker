@@ -228,9 +228,14 @@ def _money(snap, cfg, city: str = "") -> dict:
 
     if not snap or not snap.list_price:
         return {}
+    from listingtracker.valuescore import compute_value_metrics
+
     cfg = cfg_for(cfg, snap, city)
     args = (snap.list_price, snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg)
+    score = compute_value_metrics(snap.list_price, snap.maintenance_fee, snap.taxes_annual, snap.fee_includes or "",
+                                  snap.sqft_min, snap.sqft_max, snap.beds, cfg).score
     return {
+        "value": round(score) if score is not None else None,  # the Value tab's score, for sorting
         # A sold home can't be bought, so it neither qualifies nor fails to
         "qualifies": qualifies(*args) if cfg.annual_income > 0 and can_buy(getattr(snap, "status", None)) else None,
         "monthly": round(monthly_carrying_cost(*args)),

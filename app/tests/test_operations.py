@@ -60,7 +60,7 @@ def test_jobs_are_handed_to_the_desktop_window(ops):
 
 def snap(price, fee=500, taxes=3000, pos=False):
     return SimpleNamespace(list_price=price, maintenance_fee=fee, taxes_annual=taxes, fee_includes="",
-                           power_of_sale=pos, balcony=None, parking=None, sqft_min=800, sqft_max=900)
+                           power_of_sale=pos, balcony=None, parking=None, sqft_min=800, sqft_max=900, beds=2)
 
 
 def test_cards_say_whether_the_buyer_qualifies():
@@ -69,6 +69,7 @@ def test_cards_say_whether_the_buyer_qualifies():
     assert cheap["qualifies"] is True and dear["qualifies"] is False
     assert dear["pos"] is True and cheap["pos"] is None
     assert 0 < cheap["monthly"] < dear["monthly"]
+    assert dear["value"] < cheap["value"] <= 100  # the Value tab's score, for sorting
 
 
 def test_without_an_income_qualification_is_left_unsaid():

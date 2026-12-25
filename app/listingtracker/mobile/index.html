@@ -756,6 +756,7 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
           <option value="price">Price: Low</option>
           <option value="price_desc">Price: High</option>
           <option value="monthly">Monthly cost</option>
+          <option value="value" class="no-viewer">Value score</option>
           <option value="city">City</option>
         </select>
         <button class="icon-btn" id="favFilterBtn" onclick="toggleFavFilter()" title="Favorites only">&#9733;</button>
@@ -1405,11 +1406,12 @@ const SORTS = {
   price: (a, b) => (a.price || Infinity) - (b.price || Infinity),
   price_desc: (a, b) => (b.price || 0) - (a.price || 0),
   monthly: (a, b) => (a.monthly || Infinity) - (b.monthly || Infinity),
+  value: (a, b) => (b.value ?? -1) - (a.value ?? -1),  // the best value first
   city: (a, b) => (a.city || '').localeCompare(b.city || ''),
 };
 
-// Sorting by price or monthly cost is for homes one can buy: sold ones are left out
-const HIDES_SOLD = new Set(['price', 'price_desc', 'monthly']);
+// Sorting by price, monthly cost or value is for homes one can buy: sold ones are left out
+const HIDES_SOLD = new Set(['price', 'price_desc', 'monthly', 'value']);
 
 function visibleListings() {
   const hideSold = HIDES_SOLD.has(currentFilter.sort);
@@ -1452,7 +1454,8 @@ function renderListings() {
   container.innerHTML = sortNote(shown) + shown.map(l => {
     const st = statusInfo(l.status);
     const meta = [l.beds && l.beds + ' bd', l.baths && l.baths + ' ba', l.sqft && l.sqft.toLocaleString() + ' sqft',
-                  l.monthly && formatPrice(l.monthly) + '/mo']
+                  l.monthly && formatPrice(l.monthly) + '/mo',
+                  currentFilter.sort === 'value' && l.value != null && 'Value ' + l.value]
       .filter(Boolean).join(' &middot; ');
     const imgHtml = l.image_url
       ? `<img class="card-image" src="${escHtml(l.image_url)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<div class=\\'card-image placeholder\\'>&#x1F3E0;</div>'">`
