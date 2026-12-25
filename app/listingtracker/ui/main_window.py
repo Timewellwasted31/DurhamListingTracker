@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
     QFormLayout, QApplication, QMenu, QScrollArea, QStackedWidget,
 )
 from PySide6.QtCore import Qt, QThread, Signal, QObject, QSize, QTimer, QRectF
-from PySide6.QtGui import QColor, QIcon, QPalette, QFont, QAction, QPainter, QLinearGradient, QBrush
-from PySide6.QtWidgets import QStyledItemDelegate
+from PySide6.QtGui import QColor, QIcon, QPalette, QFont, QFontMetrics, QAction, QPainter, QLinearGradient, QBrush
+from PySide6.QtWidgets import QStyledItemDelegate, QStyle, QStyleOptionViewItem
 
 from listingtracker.models import Listing, Snapshot, Status, Change
 from listingtracker.db import (
@@ -97,6 +97,8 @@ PTYPE_COLORS = {
 PTYPE_DEFAULT_COLOR = "#2a2a3e"
 
 PTYPE_ROLE = Qt.ItemDataRole.UserRole + 10
+OFFERS_ROLE = Qt.ItemDataRole.UserRole + 11  # how many suggested offers: a box in the row's corner
+OFFER_BOX_W = 34
 
 
 def _ptype_color(ptype: str) -> str:
@@ -113,8 +115,24 @@ class _PencilDelegate(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
 
-        # Draw the base item first
-        super().paint(painter, option, index)
+        offers = index.data(OFFERS_ROLE)
+        if offers:
+            # The row's background across its width, then its text moved over for the offers box
+            blank = QStyleOptionViewItem(option)
+            self.initStyleOption(blank, index)
+            blank.text = ""
+            style = option.widget.style() if option.widget else QApplication.style()
+            style.drawControl(QStyle.ControlElement.CE_ItemViewItem, blank, painter, option.widget)
+            shifted = QStyleOptionViewItem(option)
+            shifted.rect = option.rect.adjusted(OFFER_BOX_W, 0, 0, 0)
+            painter.save()  # without the selected row's edge bar a second time
+            painter.setClipRect(option.rect.adjusted(OFFER_BOX_W + 3, 0, 0, 0))
+            super().paint(painter, shifted, index)
+            painter.restore()
+            _paint_offer_box(painter, option.rect, offers)
+        else:
+            # Draw the base item first
+            super().paint(painter, option, index)
 
         color_hex = index.data(PTYPE_ROLE)
         if not color_hex or color_hex == PTYPE_DEFAULT_COLOR:
@@ -139,6 +157,33 @@ class _PencilDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(strip_rect, QBrush(grad))
         painter.restore()
+
+
+def _paint_offer_box(painter: QPainter, rect, offers: int) -> None:
+    """A small box in the row's top-left corner: the number of suggested offers, then an O."""
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    box = QRectF(rect.left() + 4, rect.top() + 6, OFFER_BOX_W - 8, 18)
+    painter.setPen(QColor("#81c784"))
+    painter.setBrush(QColor(46, 125, 50, 170))
+    painter.drawRoundedRect(box, 4, 4)
+    # A little number, then a bigger O beside it
+    small, big = QFont(painter.font()), QFont(painter.font())
+    small.setBold(True)
+    small.setPointSize(7)
+    big.setBold(True)
+    big.setPointSize(9)
+    num, gap = str(offers), 2
+    num_w = QFontMetrics(small).horizontalAdvance(num)
+    o_w = QFontMetrics(big).horizontalAdvance("O")
+    x = box.center().x() - (num_w + gap + o_w) / 2
+    painter.setFont(small)
+    painter.setPen(QColor("#ffffff"))
+    painter.drawText(QRectF(x, box.top(), num_w + 1, box.height()), Qt.AlignmentFlag.AlignVCenter, num)
+    painter.setFont(big)
+    painter.setPen(QColor("#c8e6c9"))
+    painter.drawText(QRectF(x + num_w + gap, box.top(), o_w + 1, box.height()), Qt.AlignmentFlag.AlignVCenter, "O")
+    painter.restore()
 
 
 DARK_STYLESHEET = """
@@ -816,6 +861,7 @@ class MainWindow(QMainWindow):
             "Default",
             "Changes first",
             "Sold (newest sale first)",
+            "Offers (most first)",
             "Price (low-high)",
             "Price (high-low)",
             "Sqft (low-high)",
@@ -1202,6 +1248,7 @@ class MainWindow(QMainWindow):
         changed = self._last_changes
         from listingtracker import discussion
         suggested = discussion.suggested_by()
+        offer_counts = discussion.offer_counts()  # {listing id: (how many, latest)}
         # Sorting by price, size, monthly cost or value is for homes one can buy: sold ones are left out
         by_value = sort_mode.split(" (")[0] in ("Price", "Sqft", "Monthly", "Value Score")
 
@@ -1303,6 +1350,12 @@ class MainWindow(QMainWindow):
             lead = sorted((x for x in filtered if x[1] and lastcheck.is_sold(x[1].status)),
                           key=_sold_on, reverse=True)
             lead_title = "Sold" if lead else "No sold listings"
+        elif sort_mode.startswith("Offers"):
+            # The most offers first, then the latest offer
+            lead = sorted((x for x in filtered if x[0].id in offer_counts),
+                          key=lambda x: offer_counts[x[0].id][1], reverse=True)
+            lead.sort(key=lambda x: -offer_counts[x[0].id][0])
+            lead_title = "With offers" if lead else "No offers yet"
         lead_ids = {x[0].id for x in lead}
 
         # Group the rest by city, ordered by profile priority then alphabetical
@@ -1378,6 +1431,7 @@ class MainWindow(QMainWindow):
                 if ptype:
                     line2_parts.append(ptype)
                 item.setData(PTYPE_ROLE, _ptype_color(ptype))
+                item.setData(OFFERS_ROLE, offer_counts.get(listing.id, (0, ""))[0])
 
                 if listing_class == "buffer":
                     line2_parts.append("WATCHING")

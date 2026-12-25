@@ -117,7 +117,9 @@ def test_deleting_a_listing_removes_its_comments_and_offers(listing):
 def test_listings_are_marked_with_who_suggested_an_offer(listing):
     stamp = discussion.suggestions_stamp()
     run(api.set_official_offer(listing, req(OWNER, {"price": 440_000})))
-    assert discussion.suggested_by() == {} and discussion.suggestions_stamp() == stamp  # the Admin's isn't marked
+    assert discussion.suggested_by() == {}  # the Admin's isn't marked with a name
+    assert discussion.suggestions_stamp() != stamp  # but the list's offer count follows it
+    stamp = discussion.suggestions_stamp()
     run(api.set_my_offer(listing, req(DAD, {"price": 451_000})))
     run(api.set_my_offer(listing, req(SIS, {"price": 430_000})))
     assert discussion.suggested_by() == {listing: [{"by": "Dad", "price": 451_000}, {"by": "Sis", "price": 430_000}]}

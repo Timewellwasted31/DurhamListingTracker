@@ -222,6 +222,18 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
   transition: transform .12s, border-color .12s;
 }
 .listing-card:active { transform: scale(0.98); }
+.listing-card { position: relative; }
+/* How many suggested offers, in the card's top-left corner; tapping it opens the Offer tab */
+.offer-count {
+  position: absolute; top: 8px; left: 8px; z-index: 1;
+  min-width: 34px; padding: 3px 8px; border-radius: 8px;
+  background: rgba(46, 125, 50, .9); border: 1px solid #81c784; color: #fff;
+  font-size: 13px; font-weight: 800; line-height: 18px; text-align: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .4);
+}
+/* a little number, then the O */
+.offer-count .n { font-size: 11px; font-weight: 700; margin-right: 2px; vertical-align: 1px; }
+.offer-count .o { font-size: 15px; font-weight: 900; color: #c8e6c9; }
 .listing-card .card-image {
   width: 100%;
   height: 180px;
@@ -753,6 +765,7 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
           <option value="date">Newest</option>
           <option value="changes">Changes first</option>
           <option value="sold">Sold</option>
+          <option value="offers">Offers</option>
           <option value="price">Price: Low</option>
           <option value="price_desc">Price: High</option>
           <option value="monthly">Monthly cost</option>
@@ -1408,6 +1421,9 @@ const SORTS = {
   monthly: (a, b) => (a.monthly || Infinity) - (b.monthly || Infinity),
   value: (a, b) => (b.value ?? -1) - (a.value ?? -1),  // the best value first
   city: (a, b) => (a.city || '').localeCompare(b.city || ''),
+  // The most suggested offers first, then the latest offer
+  offers: (a, b) => (b.offers || 0) - (a.offers || 0)
+    || (b.offer_at || '').localeCompare(a.offer_at || '') || newest(a, b),
 };
 
 // Sorting by price, monthly cost or value is for homes one can buy: sold ones are left out
@@ -1440,6 +1456,10 @@ function sortNote(shown) {
     const n = shown.filter(isSold).length;
     return `<div class="sort-note">${n ? `${n} sold, the latest sale first` : 'No sold listings'}</div>`;
   }
+  if (currentFilter.sort === 'offers') {
+    const n = shown.filter(l => l.offers).length;
+    return `<div class="sort-note">${n ? `${n} with suggested offers, the most first` : 'No suggested offers yet'}</div>`;
+  }
   return '';
 }
 
@@ -1463,6 +1483,7 @@ function renderListings() {
 
     return `
       <div class="listing-card" onclick="openDetail(${l.id})">
+        ${l.offers ? `<button class="offer-count" title="${l.offers} suggested offer${l.offers > 1 ? 's' : ''}" onclick="event.stopPropagation(); openOffers(${l.id})"><span class="n">${l.offers}</span><span class="o">O</span></button>` : ''}
         ${imgHtml}
         <div class="card-body">
           <div class="card-top">
@@ -1546,6 +1567,12 @@ async function toggleFav(id) {
 
 // ------ Detail view ------
 // Opening a listing adds a history entry, so the phone's Back button closes it.
+// The listing at its Offer tab, where its suggested offers are (the first tab where it has none)
+function openOffers(id) {
+  detailTab = 'offer';
+  openDetail(id);
+}
+
 async function openDetail(id) {
   currentDetailId = id;
   const overlay = $('detailOverlay');
@@ -2408,9 +2435,20 @@ async function saveOfferSuggestion(kind, price, note, down) {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ price, note: note || '', down: down || null }) });
     offerEditing = '';
     renderOfferSuggestions();
+    noteOfferCount();
   } catch(e) {
     alert(e.status === 403 ? 'This phone can\'t do that.' : 'Couldn\'t save the offer.');
   }
+}
+
+// The listing's offer count in the list follows what was just saved or removed
+function noteOfferCount() {
+  const l = listings.find(x => x.id === currentDetailId);
+  if (!l || !offerSugg) return;
+  const all = (offerSugg.official ? [offerSugg.official] : []).concat(offerSugg.suggestions || []);
+  l.offers = all.length || undefined;
+  l.offer_at = all.reduce((latest, o) => (o.updated || '') > latest ? o.updated : latest, '') || undefined;
+  renderAll();
 }
 
 async function removeOfferSuggestion(kind) {
@@ -2418,6 +2456,7 @@ async function removeOfferSuggestion(kind) {
   try {
     offerSugg = await apiFetch(`/api/listings/${currentDetailId}/offers/${kind}`, { method: 'DELETE' });
     renderOfferSuggestions();
+    noteOfferCount();
   } catch(e) {
     alert('Couldn\'t remove it.');
   }

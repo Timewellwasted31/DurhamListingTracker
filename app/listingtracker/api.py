@@ -172,6 +172,7 @@ def list_listings(role: str = Depends(verify_api_key)):
     cfg, profile = _buyer()
     from listingtracker import discussion, needs
     suggested = discussion.suggested_by()  # who else suggested an offer, on each listing
+    offer_counts = discussion.offer_counts()  # how many suggested offers, everyone's
     cards = []
     for lst in listings:
         snap = snapshots.get(lst.id)
@@ -185,6 +186,8 @@ def list_listings(role: str = Depends(verify_api_key)):
         card.update(_compact(money))
         if suggested.get(lst.id):
             card["offers_by"] = suggested[lst.id]
+        if lst.id in offer_counts:  # the count in the card's corner, and for the Offers sort
+            card["offers"], card["offer_at"] = offer_counts[lst.id]
         short = needs.shortfalls(snap, profile)
         if short:  # under the profile's size, bedrooms or bathrooms: left out unless asked for
             card["below_needs"] = short

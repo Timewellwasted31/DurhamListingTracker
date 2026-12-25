@@ -142,10 +142,18 @@ def suggested_by() -> dict[int, list[dict]]:
 
 
 def suggestions_stamp() -> tuple:
-    """Changes whenever anyone but the Admin sets, changes or removes a suggested offer."""
+    """Changes whenever anyone sets, changes or removes a suggested offer (the list shows each
+    listing's count)."""
     with _connect() as conn:
-        return tuple(conn.execute("SELECT count(*), max(updated), sum(price) FROM offer_suggestions "
-                                  "WHERE author_id != ?", (OFFICIAL,)).fetchone())
+        return tuple(conn.execute("SELECT count(*), max(updated), sum(price) FROM offer_suggestions").fetchone())
+
+
+def offer_counts() -> dict[int, tuple[int, str]]:
+    """Each listing with suggested offers (the official one and everyone's): (how many, when the
+    latest was made or changed)."""
+    with _connect() as conn:
+        return {r[0]: (r[1], r[2] or "") for r in conn.execute(
+            "SELECT listing_id, count(*), max(updated) FROM offer_suggestions GROUP BY listing_id")}
 
 
 def offered_listings() -> dict[int, float]:
