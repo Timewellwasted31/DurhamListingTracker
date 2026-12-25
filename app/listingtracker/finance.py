@@ -120,15 +120,49 @@ def first_time_buyer_rebate(ltt: float) -> float:
     return min(ltt, 4_000.0)
 
 
+LEGAL_AND_OTHER = 2_500  # legal fees, title insurance, adjustments
+# Ontario's sales tax on the CMHC premium, paid in cash at closing (the premium itself is added to
+# the mortgage)
+CMHC_PREMIUM_TAX = 0.08
+# (least share of the price put down, CMHC premium rate at that share), from the most down
+_CMHC_BANDS = ((0.20, 0.0), (0.15, 0.0280), (0.10, 0.0310), (0.05, 0.0400))
+
+
+def closing_costs(purchase_price: float, down: float, first_time: bool = False) -> dict:
+    """The cash paid at closing besides the down payment: land transfer tax (less the first-time
+    buyer rebate), the tax on the CMHC premium, and legal fees and the rest."""
+    ltt = ontario_land_transfer_tax(purchase_price)
+    rebate = first_time_buyer_rebate(ltt) if first_time else 0.0
+    cmhc_tax = cmhc_insurance_premium(purchase_price, down) * CMHC_PREMIUM_TAX
+    return {"land_transfer_tax": ltt, "ftb_rebate": rebate, "cmhc_tax": cmhc_tax,
+            "legal_and_other": LEGAL_AND_OTHER, "total": ltt - rebate + cmhc_tax + LEGAL_AND_OTHER}
+
+
 def estimated_closing_costs(purchase_price: float, down: float,
                             first_time: bool = False) -> float:
-    """Estimate total closing costs: LTT + CMHC premium + legal + misc."""
-    ltt = ontario_land_transfer_tax(purchase_price)
-    if first_time:
-        ltt = max(0, ltt - first_time_buyer_rebate(ltt))
-    insurance = cmhc_insurance_premium(purchase_price, down)
-    legal_misc = 2_500  # title insurance, legal fees, adjustments
-    return ltt + insurance + legal_misc
+    return closing_costs(purchase_price, down, first_time)["total"]
+
+
+def max_down_payment(purchase_price: float, cfg: FinanceConfig) -> float:
+    """The most the buyer can put down at this price: the money they have for the purchase
+    (down_payment_available) less the closing costs it also has to pay."""
+    if purchase_price <= 0:
+        return 0.0
+    # Less the closing costs that don't depend on the down payment
+    money = cfg.down_payment_available - closing_costs(purchase_price, purchase_price, cfg.first_time_buyer)["total"]
+    for share, premium_rate in _CMHC_BANDS:
+        # With the tax on the CMHC premium: down + tax_rate * (price - down) = money
+        k = CMHC_PREMIUM_TAX * premium_rate
+        down = (money - k * purchase_price) / (1 - k)
+        if down >= share * purchase_price:
+            return min(down, purchase_price)
+    return max(0.0, money)
+
+
+def buyer_down_payment(purchase_price: float, cfg: FinanceConfig) -> float:
+    """The down payment a listing's monthly cost and qualifying assume: the most the buyer can put
+    down, or the least allowed when that's short of it."""
+    return min(purchase_price, max(max_down_payment(purchase_price, cfg), down_payment_required(purchase_price)))
 
 
 def monthly_carrying_cost(
@@ -138,8 +172,8 @@ def monthly_carrying_cost(
     fee_includes: str,
     cfg: FinanceConfig,
 ) -> float:
-    """Total monthly outlay at the contract rate."""
-    dp = min(cfg.down_payment_available, purchase_price)
+    """Total monthly outlay at the contract rate, putting down all the buyer can after closing costs."""
+    dp = buyer_down_payment(purchase_price, cfg)
     mortgage = purchase_price - dp
     insurance = cmhc_insurance_premium(purchase_price, dp)
     total_mortgage = mortgage + insurance
@@ -189,8 +223,10 @@ def _qualifies_at_price(
     cfg: FinanceConfig,
     _includes: set[str] | None = None,
 ) -> bool:
-    """Check GDS and TDS at the stress rate."""
-    dp = min(cfg.down_payment_available, purchase_price)
+    """Check the down payment, then GDS and TDS at the stress rate."""
+    if max_down_payment(purchase_price, cfg) < down_payment_required(purchase_price):
+        return False  # after closing costs, short of the least down payment allowed
+    dp = buyer_down_payment(purchase_price, cfg)
     mortgage = purchase_price - dp
     insurance = cmhc_insurance_premium(purchase_price, dp)
     total_mortgage = mortgage + insurance
@@ -216,10 +252,12 @@ def _qualifies_at_price(
     return gds <= cfg.gds_limit and tds <= cfg.tds_limit
 
 
-def cash_left_after_close(purchase_price: float, cfg: FinanceConfig) -> float:
-    actual_dp = min(cfg.down_payment_available, purchase_price)
-    closing = estimated_closing_costs(purchase_price, actual_dp, cfg.first_time_buyer)
-    return cfg.down_payment_available - actual_dp - closing
+def cash_left_after_close(purchase_price: float, cfg: FinanceConfig, down: Optional[float] = None) -> float:
+    """What's left of the money for the purchase after this down payment (the most the buyer can
+    put down when not given) and the closing costs; below zero, how far short it falls."""
+    if down is None:
+        down = buyer_down_payment(purchase_price, cfg)
+    return cfg.down_payment_available - down - estimated_closing_costs(purchase_price, down, cfg.first_time_buyer)
 
 
 def _per_sqft(value: float, sqft_min: Optional[int],
@@ -292,7 +330,7 @@ def mortgage_breakdown(
 ) -> dict:
     """Compute mortgage breakdown with min/max DP scenarios + delta."""
     dp_min_amt = cfg.down_payment_min if cfg.down_payment_min > 0 else down_payment_required(purchase_price)
-    dp_max_amt = cfg.down_payment_available
+    dp_max_amt = max_down_payment(purchase_price, cfg)
 
     hi = _calc_dp_scenario(purchase_price, dp_max_amt, maintenance_fee, taxes_annual, fee_includes, cfg)
     lo = _calc_dp_scenario(purchase_price, dp_min_amt, maintenance_fee, taxes_annual, fee_includes, cfg)

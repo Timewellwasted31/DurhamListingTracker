@@ -172,7 +172,7 @@ class SettingsDialog(QDialog):
         self.insurance.setValue(self.config.get("insurance_estimate", _FC.insurance_estimate))
         form.addRow("Insurance estimate:", self.insurance)
 
-        self.ftb = QCheckBox("First-time buyer (LTT rebate)")
+        self.ftb = QCheckBox("First-time buyer (land transfer tax rebate, up to $4,000)")
         self.ftb.setChecked(self.config.get("first_time_buyer", _FC.first_time_buyer))
         form.addRow(self.ftb)
 

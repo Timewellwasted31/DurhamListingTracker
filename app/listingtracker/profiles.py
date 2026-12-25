@@ -51,6 +51,9 @@ class BuyerProfile:
     # "rate": fraction, "amortization": years, "main": bool}. The main one is contract_rate and
     # amortization_years, which every listing's monthly cost and qualifying use.
     mortgage_rates: list[dict] = field(default_factory=list)
+    # The main rate follows the best rate found online for its type (mortgagerates); off, it's the
+    # rate typed in
+    main_rate_online: bool = True
 
     # --- Utility estimates (defaults from FinanceConfig) ---
     lender_heat_estimate: float = _FC.lender_heat_estimate
@@ -133,7 +136,7 @@ class BuyerProfile:
             "down_payment_min": self.down_payment_target,
             "annual_income": self.annual_income,
             "monthly_debt_obligations": self.monthly_debt_obligations,
-            "contract_rate": self.contract_rate,
+            "contract_rate": main_rate(self)[0],
             "amortization_years": self.amortization_years,
             "gds_limit": self.gds_limit,
             "tds_limit": self.tds_limit,
@@ -193,6 +196,27 @@ def rate_options(profile: Optional[BuyerProfile], contract_rate: float,
         r["main"] = i == main
     rates[main].update(rate=contract_rate, amortization=amortization_years)
     return rates
+
+
+def main_rate(profile: Optional[BuyerProfile]) -> tuple[float, Optional[dict]]:
+    """The main mortgage rate, and what was found online when it follows that: the best rate
+    found for the main rate's type (a 5-year fixed when none is saved), for how much the buyer
+    puts down. The typed rate when it doesn't, or nothing was found."""
+    if not profile:
+        return _FC.contract_rate, None
+    if profile.main_rate_online:
+        from listingtracker import mortgagerates
+        main = next((r for r in profile.mortgage_rates or [] if isinstance(r, dict) and r.get("main")), None) or {}
+        kind = main.get("kind") if main.get("kind") in RATE_KINDS else "fixed"
+        try:
+            term = int(main.get("term") or 5)
+        except (TypeError, ValueError):
+            term = 5
+        found = mortgagerates.best(kind, term, mortgagerates.category_for(
+            profile.down_payment_available, profile.price_ceiling, profile.amortization_years))
+        if found:
+            return found["rate"], found
+    return profile.contract_rate, None
 
 
 def rate_label(r: dict) -> str:

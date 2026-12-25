@@ -38,8 +38,9 @@ def test_wizard_requires_each_page_before_finishing(app, tmp_path):
 
         assert "income" in wizard._validate(1)
         wizard.income.setValue(90_000)
-        assert wizard._qualify_estimate > 0
+        assert wizard._qualify_estimate == 0  # nothing saved: no down payment, no home
         wizard.down_payment.setValue(10_000)
+        assert wizard._qualify_estimate > 0
         wizard.price_ceiling.setValue(400_000)
         assert wizard._monthly_estimate > 0
         wizard.monthly_ceiling.setValue(2_500)

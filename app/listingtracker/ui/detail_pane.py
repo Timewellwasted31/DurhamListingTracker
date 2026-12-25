@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, timedelta
 from html import escape
 from typing import Optional
@@ -18,8 +19,7 @@ from PySide6.QtGui import QPixmap, QCursor
 from listingtracker.models import Listing, Snapshot, Status
 from listingtracker.finance import (
     FinanceConfig, monthly_carrying_cost, max_qualifying_price,
-    qualifies, price_per_sqft, fee_per_sqft, cash_left_after_close,
-    ontario_land_transfer_tax, first_time_buyer_rebate, mortgage_breakdown,
+    qualifies, price_per_sqft, fee_per_sqft, closing_costs, max_down_payment, mortgage_breakdown,
     down_payment_for_budget, price_target_for_budget, _calc_dp_scenario,
     down_payment_required,
 )
@@ -1017,7 +1017,7 @@ class DetailPane(QWidget):
                     dp_lbl = self._hl_val(
                         f"${dp_needed:,.0f} ({dp_needed/snap.list_price*100:.0f}%)"
                     )
-                    dp_extra = dp_needed - cfg.down_payment_available
+                    dp_extra = dp_needed - max_down_payment(snap.list_price, cfg)
                     if dp_extra > 0:
                         dp_lbl.setStyleSheet("color: #ef5350; font-size: 14px; font-weight: bold;")
                     else:
@@ -1258,8 +1258,8 @@ class DetailPane(QWidget):
         dp_hdr.setStyleSheet("color: #81d4fa; font-size: 12px; font-weight: bold; margin-top: 4px;")
         layout.addWidget(dp_hdr)
 
-        min_dp = int(down_payment_required(default_offer))
-        max_dp = int(min(cfg.down_payment_available, default_offer * 0.99))
+        min_dp = math.ceil(down_payment_required(default_offer))
+        max_dp = int(min(max_down_payment(default_offer, cfg), default_offer * 0.99))
         if max_dp < min_dp:
             max_dp = min_dp
 
@@ -1373,7 +1373,7 @@ class DetailPane(QWidget):
         offer = self._offer_slider.value()
         pct = self._dp_pct_spin.value()
         dp = int(offer * pct / 100)
-        min_dp = int(down_payment_required(offer))
+        min_dp = math.ceil(down_payment_required(offer))
         if dp < min_dp:
             dp = min_dp
         self._dp_slider.blockSignals(True)
@@ -1386,8 +1386,8 @@ class DetailPane(QWidget):
 
     def _sync_dp_range(self, offer: int):
         cfg = self._listing_cfg()
-        min_dp = int(down_payment_required(offer))
-        max_dp = int(min(cfg.down_payment_available, offer * 0.99))
+        min_dp = math.ceil(down_payment_required(offer))
+        max_dp = int(min(max_down_payment(offer, cfg), offer * 0.99))
         if max_dp < min_dp:
             max_dp = min_dp
         dp = self._dp_slider.value()
@@ -1571,25 +1571,32 @@ class DetailPane(QWidget):
             snap.maintenance_fee or 0, snap.taxes_annual or 0,
             fee_includes, cfg
         )
-        cash = cash_left_after_close(offer, cfg)
-        ltt = ontario_land_transfer_tax(offer)
+        # Closing costs come out of the money for the purchase, before the down payment
+        closing = closing_costs(offer, scenario["down_payment"], cfg.first_time_buyer)
+        cash = cfg.down_payment_available - scenario["down_payment"] - closing["total"]
 
         extra_items = [
             ("Max Qualifying", f"${max_p:,.0f}"),
-            ("Cash After Close", f"−${-cash:,.0f}" if cash < 0 else f"${cash:,.0f}"),
-            ("Land Transfer Tax", f"${ltt:,.0f}"),
+            ("Closing Costs", f"${closing['total']:,.0f}"),
+            ("Land Transfer Tax", f"${closing['land_transfer_tax']:,.0f}"),
             ("Total Interest", f"${scenario['total_interest']:,.0f}"),
         ]
         if cfg.first_time_buyer:
-            rebate = first_time_buyer_rebate(ltt)
-            extra_items.append(("FTB Rebate", f"-${rebate:,.0f}"))
+            extra_items.append(("FTB Rebate", f"-${closing['ftb_rebate']:,.0f}"))
+        if closing["cmhc_tax"]:
+            extra_items.append(("Tax on CMHC", f"${closing['cmhc_tax']:,.0f}"))
+        extra_items.append(("Legal and Other", f"${closing['legal_and_other']:,.0f}"))
+        if cash >= 1:  # a smaller down payment than the most the buyer has
+            extra_items.append(("Savings Left", f"${cash:,.0f}"))
+        elif cash <= -1:
+            extra_items.append(("Short By", f"${-cash:,.0f}"))
 
         for i, (label, value) in enumerate(extra_items):
             col = (i % 2) * 2
             r = i // 2
             extras_grid.addWidget(self._hl_key(label), r, col)
             vl = self._hl_val(value)
-            if label == "Cash After Close" and cash < 0:
+            if label == "Short By":
                 vl.setStyleSheet("color: #ef5350; font-size: 14px; font-weight: bold;")
             extras_grid.addWidget(vl, r, col + 1)
 

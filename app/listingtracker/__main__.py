@@ -29,6 +29,16 @@ def setup_logging() -> None:
     )
 
 
+def _rates_changed() -> None:
+    """New mortgage rates were found online: apply the active profile again, as the phone's
+    profile changes are, so every figure uses the main rate's new number."""
+    from listingtracker.operations import operations
+    try:
+        operations.request_profile_reload()
+    except RuntimeError:  # the window isn't listening yet: it applies the profile as it opens
+        pass
+
+
 def main() -> None:
     if not check_w_drive():
         try:
@@ -78,6 +88,8 @@ def main() -> None:
     window = MainWindow()
     instances = listen_for_other_instances(window)  # keep a reference for the app's lifetime
     window.show()
+    from listingtracker.mortgagerates import refresh_in_background as rates_in_background
+    rates_in_background(_rates_changed)  # the main mortgage rate can follow the best found online
     phone = start_phone_server()
     exit_code = app.exec()
     if phone:

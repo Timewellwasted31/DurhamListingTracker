@@ -828,6 +828,7 @@ PROFILE_FIELDS = (
     ("contract_rate", float, 0.001, 0.2),
     ("amortization_years", int, 5, 30),
     ("first_time_buyer", bool, None, None),
+    ("main_rate_online", bool, None, None),
     ("price_ceiling", float, 0, 10_000_000),
     ("monthly_allin_ceiling", float, 0, 50_000),
     ("monthly_allin_target", float, 0, 50_000),
@@ -843,10 +844,14 @@ PROFILE_FIELDS = (
 def _profile_view(profile, role: str) -> dict:
     if not profile:
         return {"profile": None, "editable": role == "admin"}
-    from listingtracker.profiles import rate_options
+    from listingtracker.mortgagerates import describe
+    from listingtracker.profiles import main_rate, rate_options
+    rate, found = main_rate(profile)
     return {"profile": profile.name, "editable": role == "admin",
             "fields": {name: getattr(profile, name) for name, *_ in PROFILE_FIELDS},
-            "rates": rate_options(profile, profile.contract_rate, profile.amortization_years)}
+            "rates": rate_options(profile, rate, profile.amortization_years),
+            # The main rate's source when it follows the best rate found online
+            "rate_found": describe(found) or None}
 
 
 def _rates_from(value) -> list[dict]:

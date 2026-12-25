@@ -399,7 +399,7 @@ class SetupWizard(QDialog):
 
     def _update_finance_hints(self):
         cfg = self._finance_config()
-        if cfg.annual_income > 0:
+        if cfg.annual_income > 0 and cfg.down_payment_available > 0:
             estimate = max_qualifying_price(TYPICAL_MONTHLY_FEE, TYPICAL_ANNUAL_TAX, "", cfg)
             self._qualify_estimate = math.floor(estimate / 1_000) * 1_000
             self.qualify_hint.setText(
@@ -409,7 +409,8 @@ class SetupWizard(QDialog):
             )
         else:
             self._qualify_estimate = 0.0
-            self.qualify_hint.setText("Enter your income to see roughly what a lender would approve.")
+            self.qualify_hint.setText("Enter your income and what you've saved to see roughly what a "
+                                      "lender would approve.")
         self.use_qualify_btn.setEnabled(self._qualify_estimate > 0)
 
         price = self.price_ceiling.value()

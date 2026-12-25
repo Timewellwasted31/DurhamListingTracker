@@ -58,8 +58,8 @@ def test_a_suggestion_keeps_its_down_payment_until_its_price_changes(listing):
 
 def test_the_phone_asks_the_computer_for_them(home):  # noqa: F811
     lid, profile, _ = home
-    d = api.offer_suggestion_details(lid, price=440_000, down=60_000)
-    assert rows(d)["Down payment"].startswith("$60,000")
+    d = api.offer_suggestion_details(lid, price=440_000, down=45_000)
+    assert rows(d)["Down payment"].startswith("$45,000")
     with pytest.raises(HTTPException) as e:
         api.offer_suggestion_details(lid, price=5)
     assert e.value.status_code == 400

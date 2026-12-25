@@ -1589,7 +1589,7 @@ const PROFILE_GROUPS = [
     ['annual_income', 'Household income (per year)', 'money'],
     ['down_payment_available', 'Down payment saved', 'money'],
     ['monthly_debt_obligations', 'Monthly debt payments', 'money'],
-    ['first_time_buyer', 'First-time buyer', 'bool'],
+    ['first_time_buyer', 'First-time buyer (land transfer tax rebate, up to $4,000)', 'bool'],
   ]],
   ['Budget', [
     ['price_ceiling', 'Most you\'d pay for a home', 'money'],
@@ -1668,11 +1668,18 @@ function renderProfile() {
 // listing's monthly cost and qualifying use.
 function ratesHtml(edit) {
   let html = '<h3>Mortgage rates</h3>';
+  const p = profileData || {}, online = !!(p.fields && p.fields.main_rate_online);
+  const found = online && p.rate_found
+    ? `<p class="profile-note">Now ${pct2((rateDrafts.find(r => r.main) || {}).rate || 0)}, ${escHtml(p.rate_found)}.</p>`
+    : online ? '<p class="profile-note">No rate found online yet: the main rate typed below is used until one is.</p>' : '';
   if (!edit) {
+    html += found;
     for (const r of rateDrafts) html += `<div class="profile-row"><span>${escHtml(rateName(r))}, ${r.amortization} yr`
       + `${r.main ? ' <span class="rate-tag">main</span>' : ''}</span><span class="val">${pct2(r.rate)}</span></div>`;
     return html;
   }
+  html += `<div class="profile-row"><span>Main rate: the best found online for its type</span>`
+    + `<input type="checkbox" data-field="main_rate_online" data-kind="bool" ${online ? 'checked' : ''} onchange="rateOnline(this.checked)"></div>` + found;
   const opts = (values, current, label) => values.map(v =>
     `<option value="${v}" ${v === current ? 'selected' : ''}>${label(v)}</option>`).join('');
   rateDrafts.forEach((r, i) => {
@@ -1684,17 +1691,19 @@ function ratesHtml(edit) {
         ${rateDrafts.length > 1 ? `<button class="mini-btn bad" onclick="rateRemove(${i})" title="Remove">&#10005;</button>` : ''}
       </div>
       <div class="line">
-        <input type="number" inputmode="decimal" min="0.1" max="20" step="0.01" value="${+(r.rate * 100).toFixed(3)}" oninput="rateSet(${i}, 'rate', parseFloat(this.value) / 100)"><span>%</span>
+        <input type="number" inputmode="decimal" min="0.1" max="20" step="0.01" value="${+(r.rate * 100).toFixed(3)}" ${r.main && online && p.rate_found ? 'disabled title="Found online"' : ''} oninput="rateSet(${i}, 'rate', parseFloat(this.value) / 100)"><span>%</span>
         <select class="grow" onchange="rateSet(${i}, 'amortization', +this.value)">${opts(amorts, r.amortization, v => v + '-year amortization')}</select>
       </div>
       <div class="line"><label><input type="radio" name="mainRate" ${r.main ? 'checked' : ''} onchange="rateMain(${i})"> Main rate</label></div>
     </div>`;
   });
   if (rateDrafts.length < 10) html += '<button class="mini-btn go rate-add" onclick="rateAdd()">+ Add a rate</button>';
-  html += '<p class="profile-note">Every listing\'s Offer tab compares these rates. The main rate is the one each listing\'s monthly cost and the Qualifies filter use. Tap Save when you\'re done.</p>';
+  html += '<p class="profile-note">Every listing\'s Offer tab compares these rates. The main rate is the one each listing\'s monthly cost and the Qualifies filter use. With the box above ticked, it follows the best rate found online for its type (fixed or variable, and term), checked twice a day. Tap Save when you\'re done.</p>';
   return html;
 }
 function rateRedraw() { $('rateGroup').innerHTML = ratesHtml(true); }
+// Follow the best rate found online for the main rate's type, or the typed one; saved with Save
+function rateOnline(on) { profileData.fields.main_rate_online = on; rateRedraw(); }
 function rateSet(i, key, value) { rateDrafts[i][key] = value; }
 function rateMain(i) { rateDrafts.forEach((r, j) => r.main = j === i); }
 function rateAdd() {
@@ -2126,11 +2135,29 @@ function offerFiguresHtml(f) {
     </table>
     <table class="fig-table">
       ${row('Max Qualifying', money(f.max_qualifying))}
-      ${row('Cash After Close', `<span style="color:${f.cash_after_close < 0 ? 'var(--red)' : 'inherit'}">${f.cash_after_close < 0 ? '&minus;' : ''}${money(Math.abs(f.cash_after_close))}</span>`)}
-      ${row('Land Transfer Tax', money(f.land_transfer_tax))}
       ${row('Total Interest', money(f.total_interest))}
-      ${f.ftb_rebate != null ? row('First-Time Buyer Rebate', '&minus;' + money(f.ftb_rebate)) : ''}
-    </table>`;
+    </table>
+    ${closingHtml(f)}`;
+}
+
+// The closing costs, paid from the money for the purchase before the down payment (so the most
+// one can put down is that money less them)
+function closingHtml(f) {
+  const c = f.closing;
+  if (!c) return '';
+  const row = (key, value, cls = '') => `<tr class="${cls}"><td class="key">${key}</td><td>${value}</td></tr>`;
+  const left = f.cash_after_close;
+  return `<div class="tab-head">Closing Costs</div>
+    <table class="fig-table">
+      ${row('Land Transfer Tax', money(c.land_transfer_tax))}
+      ${c.ftb_rebate ? row('First-Time Buyer Rebate', '&minus;' + money(c.ftb_rebate)) : ''}
+      ${c.cmhc_tax ? row('Tax on CMHC Premium', money(c.cmhc_tax)) : ''}
+      ${row('Legal and Other', money(c.legal_and_other))}
+      ${row('Closing Costs', money(c.total), 'total')}
+      ${left >= 1 ? row('Savings Left', money(left)) : ''}
+      ${left <= -1 ? row('Short By', `<span style="color:var(--red)">${money(-left)}</span>`) : ''}
+    </table>
+    ${f.first_time_buyer ? '' : '<div class="afford-note">A first-time buyer gets up to $4,000 off the land transfer tax: turn it on in Buyer profile.</div>'}`;
 }
 
 // Each saved mortgage rate's payments for this offer and down payment; tapping one shows the

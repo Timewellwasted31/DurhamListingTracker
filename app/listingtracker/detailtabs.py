@@ -7,15 +7,16 @@ widgets, the API sends it to the phone page.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import replace
 from datetime import date
 from typing import Optional
 
 from listingtracker.finance import (
-    FinanceConfig, _calc_dp_scenario, balance_after, cash_left_after_close, down_payment_for_budget,
-    down_payment_required, fee_per_sqft, first_time_buyer_rebate, max_qualifying_price,
-    monthly_carrying_cost, ontario_land_transfer_tax, price_per_sqft, price_target_for_budget,
+    FinanceConfig, _calc_dp_scenario, balance_after, closing_costs, down_payment_for_budget,
+    down_payment_required, fee_per_sqft, max_qualifying_price,
+    max_down_payment, monthly_carrying_cost, price_per_sqft, price_target_for_budget,
 )
 from listingtracker.models import Snapshot
 from listingtracker.valuescore import compute_value_metrics
@@ -169,7 +170,7 @@ def budget_target(snap: Snapshot, cfg: FinanceConfig, target: float) -> Optional
     if dp is not None:
         out["down_payment"] = dp
         out["down_payment_pct"] = dp / snap.list_price * 100
-        out["down_payment_enough"] = dp <= cfg.down_payment_available
+        out["down_payment_enough"] = dp <= max_down_payment(snap.list_price, cfg)
     price = price_target_for_budget(snap.maintenance_fee or 0, snap.taxes_annual or 0, fee_includes,
                                     target, cfg)
     if price > 0:
@@ -534,9 +535,10 @@ def suggested_offer(price: float, dom: Optional[int], peer_stats: Optional[dict]
 
 
 def down_payment_range(offer: float, cfg: FinanceConfig) -> tuple[int, int]:
-    """The least down payment allowed at this price, and the most the buyer has for it."""
-    min_dp = int(down_payment_required(offer))
-    max_dp = int(min(cfg.down_payment_available, offer * 0.99))
+    """The least down payment allowed at this price, and the most the buyer has for it once the
+    closing costs are paid."""
+    min_dp = math.ceil(down_payment_required(offer))
+    max_dp = int(min(max_down_payment(offer, cfg), offer * 0.99))
     return min_dp, max(max_dp, min_dp)
 
 
@@ -611,10 +613,12 @@ def suggestion_details(snap: Snapshot, price: float, down: Optional[float], cfg:
     if f.get("monthly_utilities"):
         rows.append(("Utilities (est.)", money(f["monthly_utilities"]) + "/mo", ""))
     rows.append(("Monthly all-in", money(f["monthly_total"]) + "/mo", "total"))
-    ltt = f["land_transfer_tax"] - (f.get("ftb_rebate") or 0)
-    rows.append(("Land transfer tax", money(ltt) + (" (after the first-time buyer rebate)" if f.get("ftb_rebate") else ""), ""))
+    rows.append(("Closing costs", money(f["closing"]["total"]) + f" ({closing_parts(f['closing'])})", ""))
     cash = f["cash_after_close"]
-    rows.append(("Cash left after closing", (MINUS if cash < 0 else "") + money(abs(cash)), "bad" if cash < 0 else ""))
+    if cash >= 1:  # a smaller down payment than the most the buyer has
+        rows.append(("Savings left after closing", money(cash), ""))
+    elif cash <= -1:  # even the least down payment and the closing costs are more than they have
+        rows.append(("Short of the money needed", money(-cash), "bad"))
     rows.append(("Total interest", money(f["total_interest"]), ""))
     out = {"rows": rows,
            "down_note": None if down else "At the least down payment allowed: this offer was suggested without one."}
@@ -622,6 +626,16 @@ def suggestion_details(snap: Snapshot, price: float, down: Optional[float], cfg:
         out["rates"] = [f"{rate_label(r)} {r['rate_pct']:.2f}%: {money(r['monthly_total'])}/mo all-in"
                         + (" (main)" if r["main"] else "") for r in f["rates"]]
     return out
+
+
+def closing_parts(c: dict) -> str:
+    """"land transfer tax $4,475 less the $4,000 first-time buyer rebate, legal and other $2,500"."""
+    parts = [f"land transfer tax ${c['land_transfer_tax']:,.0f}"
+             + (f" less the ${c['ftb_rebate']:,.0f} first-time buyer rebate" if c.get("ftb_rebate") else "")]
+    if c.get("cmhc_tax"):
+        parts.append(f"tax on the CMHC premium ${c['cmhc_tax']:,.0f}")
+    parts.append(f"legal and other ${c['legal_and_other']:,.0f}")
+    return ", ".join(parts)
 
 
 def _rate_figures(snap: Snapshot, figures: dict, cfg: FinanceConfig, r: dict) -> dict:
@@ -647,7 +661,7 @@ def _offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig
     fee_includes = snap.fee_includes or ""
     scenario = _calc_dp_scenario(offer, down, snap.maintenance_fee or 0, snap.taxes_annual or 0,
                                  fee_includes, cfg)
-    ltt = ontario_land_transfer_tax(offer)
+    closing = closing_costs(offer, down, cfg.first_time_buyer)
     out = {
         "offer": offer,
         "down": down,
@@ -664,9 +678,12 @@ def _offer_figures(snap: Snapshot, offer: float, down: float, cfg: FinanceConfig
         "total_interest": scenario["total_interest"],
         "max_qualifying": max_qualifying_price(snap.maintenance_fee or 0, snap.taxes_annual or 0,
                                                fee_includes, cfg),
-        "cash_after_close": cash_left_after_close(offer, cfg),
-        "land_transfer_tax": ltt,
+        # Closing costs come out of the money for the purchase, before the down payment
+        "closing": closing,
+        "cash_after_close": cfg.down_payment_available - down - closing["total"],
+        "land_transfer_tax": closing["land_transfer_tax"],
+        "first_time_buyer": cfg.first_time_buyer,
     }
     if cfg.first_time_buyer:
-        out["ftb_rebate"] = first_time_buyer_rebate(ltt)
+        out["ftb_rebate"] = closing["ftb_rebate"]
     return out

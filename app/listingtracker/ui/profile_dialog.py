@@ -221,6 +221,19 @@ class ProfileDialog(QDialog):
         self.rate.setValue(self.profile.contract_rate)
         fin_form.addRow("Contract rate:", self.rate)
 
+        # The main rate can follow the best rate found online for its type
+        self.rate_online = QCheckBox("Use the best rate found online")
+        self.rate_online.setChecked(self.profile.main_rate_online)
+        self.rate_online.setToolTip("The best rate on offer in Ontario for the main mortgage type, "
+                                    "read from wowa.ca twice a day. Untick to use the rate typed above.")
+        self.rate_found = QLabel()
+        self.rate_found.setWordWrap(True)
+        self.rate_found.setStyleSheet("color: #aaa; font-size: 11px;")
+        self.rate_online.toggled.connect(self._show_rate_found)
+        fin_form.addRow(self.rate_online)
+        fin_form.addRow(self.rate_found)
+        self._show_rate_found()
+
         self.amort = QSpinBox()
         self.amort.setRange(5, 30)
         self.amort.setValue(self.profile.amortization_years)
@@ -240,7 +253,7 @@ class ProfileDialog(QDialog):
         self.tds.setValue(self.profile.tds_limit)
         fin_form.addRow("TDS limit:", self.tds)
 
-        self.ftb = QCheckBox("First-time buyer (LTT rebate)")
+        self.ftb = QCheckBox("First-time buyer (land transfer tax rebate, up to $4,000)")
         self.ftb.setChecked(self.profile.first_time_buyer)
         fin_form.addRow(self.ftb)
 
@@ -750,6 +763,23 @@ class ProfileDialog(QDialog):
         if row >= 0:
             self.dd_list.takeItem(row)
 
+    def _show_rate_found(self):
+        """The rate found online for the main mortgage type, in place of the typed one while ticked."""
+        from listingtracker import mortgagerates
+        from listingtracker.profiles import main_rate, rate_label
+        online = self.rate_online.isChecked()
+        self.rate.setEnabled(not online)
+        if not online:
+            self.rate_found.setText("")
+            return
+        rate, found = main_rate(replace(self.profile, main_rate_online=True))
+        main = next((r for r in self.profile.mortgage_rates or [] if r.get("main")), None) or {"kind": "fixed", "term": 5}
+        if found:
+            self.rate.setValue(rate)
+            self.rate_found.setText(f"{rate_label(main)} {rate * 100:.2f}%, {mortgagerates.describe(found)}")
+        else:
+            self.rate_found.setText("No rate found online yet: the rate above is used until one is.")
+
     def get_profile(self) -> BuyerProfile:
         pois = [self.poi_list.item(i).text() for i in range(self.poi_list.count())]
         breakers = [self.breakers_list.item(i).text() for i in range(self.breakers_list.count())]
@@ -769,6 +799,7 @@ class ProfileDialog(QDialog):
             monthly_debt_obligations=self.debt.value(),
             real_monthly_expenses=self.real_expenses.value(),
             contract_rate=self.rate.value(),
+            main_rate_online=self.rate_online.isChecked(),
             amortization_years=self.amort.value(),
             mortgage_rates=list(getattr(self.profile, "mortgage_rates", None) or []),
             gds_limit=self.gds.value(),
