@@ -102,6 +102,8 @@ class CondosAdapter(SiteAdapter):
         record = self._own_record(html, url)
         if record:
             result.update(self._from_record(record))
+            if result.get("is_rental"):
+                result.update(self._rental_terms(record, result.get("fee_includes")))
         if self._detect_power_of_sale(html):
             result["power_of_sale"] = True
         result["parse_errors"] = "; ".join(errors) if errors else None
@@ -181,6 +183,23 @@ class CondosAdapter(SiteAdapter):
         if age.isdigit():  # a range ("0-5") gives no year
             year = int(listed[:4]) if listed else date.today().year
             out["year_built"] = year - int(age)
+        return out
+
+    @staticmethod
+    def _rental_terms(rec: dict, listed: Optional[str]) -> dict:
+        """A rental's terms from its own data: furnished, pets, and what the rent includes (with the
+        page's own list, "listed")."""
+        out = {}
+        for field, key in (("furnished", "furnished"), ("pets", "pets_permitted")):
+            value = str(rec.get(key) or "").strip()
+            if value and value.lower() not in ("unknown", "null"):
+                out[field] = {"Restrict": "Restrictions"}.get(value, value)
+        names = [n for n, k in (("Heat", "heat_inc"), ("Hydro", "hydro_inc"), ("Water", "water_inc"),
+                                ("Parking", "parking_included")) if str(rec.get(k) or "0") not in ("0", "")]
+        names += [n.strip() for n in (listed or "").split(",") if n.strip() and n.strip() not in names
+                  and n.strip().lower() != "none"]
+        if names or any(k in rec for k in ("hydro_inc", "water_inc")):
+            out["fee_includes"] = ", ".join(names) or "None"
         return out
 
     @staticmethod

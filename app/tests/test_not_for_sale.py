@@ -33,8 +33,67 @@ def test_a_rented_out_unit_is_a_rental_not_a_home_for_125000():
     # Rented for $2,550/mo, so marked SOLD; the incomes chart's "$125,000+" isn't its price
     parsed = StrataAdapter().parse(strata_page("RENT", 2550, "SOLD"), url=URL)
     assert parsed["is_rental"]
-    assert parsed["list_price"] is None
+    assert parsed["list_price"] == 2550  # the rent it went for
     assert parsed["status"] == Status.SOLD.value
+
+
+def rental_page(own: dict, others: str = "") -> str:
+    """A rental's page: its own listing, then other units' sales (which carry sale prices)."""
+    rsc = ('51:["$","$L52",null,{"staticProps":{"listing":' + json.dumps({"__typename": "Listing", **own})
+           + '}}]\n' + others)
+    pushed = json.dumps(rsc)[1:-1]
+    return (f'<html><head><title>46 Donald Fleming Way, Whitby | Strata</title></head><body>'
+            f'<script>self.__next_f.push([1,"{pushed}"])</script></body></html>')
+
+
+def test_a_rental_takes_its_own_rent_not_a_sale_on_its_page():
+    # The page also shows the unit's sale ($741,000): the rent is $3,000 a month
+    own = {"propertyListing": {
+        "address": "46 Donald Fleming Way", "unit": "141", "mlsNumber": "E14273074", "listPrice": 3000,
+        "ownershipPreference": "RENT", "propertyListingState": "ACTIVE", "propertySubType": "Condo Townhouse",
+        "bedroomCount": 3, "bathroomCount": 3, "sqftSizeLow": 1800, "sqftSizeHigh": 1999, "parkingSpaces": 2,
+        "parkingIncluded": True, "includesHeat": False, "includesHydro": False, "includesWater": True,
+        "ensuiteLaundry": True, "furnishedString": "No", "leaseTerms": "1 Year",
+        "portionOfPropertyForLease": "Entire Property", "possession": "December 22, 2026",
+        "rentControlStatus": "NOT_RENT_CONTROLLED", "listDate": "2026-12-22",
+        "listPrices": [{"price": 3000, "priceDate": "2026-12-22"}]}}
+    sale = ('"listPrice":741000,"bedroomCount":3,"unit":"141","propertyListingState":"SOLD",'
+            '"mlsNumber":"E14157746","urlContext":"/whitby/92-100-donald-fleming-way-north/unit-141"')
+    url = "https://strata.ca/whitby/92-100-donald-fleming-way-north/mls/e14273074"
+    parsed = StrataAdapter().parse(rental_page(own, sale), url=url)
+    assert parsed["is_rental"] and parsed["list_price"] == 3000
+    assert parsed["status"] == Status.FOR_SALE.value  # for rent
+    assert (parsed["furnished"], parsed["lease_term"], parsed["portion"]) == ("No", "1 Year", "Entire Property")
+    assert parsed["possession_date"] == "December 22, 2026"
+    assert parsed["fee_includes"] == "Water, Parking"
+    assert parsed["rent_controlled"] == "No"
+    assert parsed["price_history"] == [("2026-12-22", 3000.0)]
+    assert parsed["past_sales"] == []
+
+
+def test_a_house_part_for_rent_is_read_from_its_freehold_listing():
+    own = {"propertyListing": None, "freeholdListing": {
+        "address": "338 Malaga Ave", "unit": "4", "listPrice": 1950, "ownershipPreference": "RENT",
+        "freeholdListingState": "ACTIVE", "type": "Multiplex", "bedroomCount": 2, "sqftSizeLow": 5000,
+        "sqftSizeHigh": None, "includesHeat": True, "includesHydro": True, "includesWater": True,
+        "portionOfPropertyForLease": "Main Floor,Second Floor", "furnishedString": "No"}}
+    parsed = StrataAdapter().parse(rental_page(own), url="https://strata.ca/oshawa/338-malaga-road-l1j1n7/unit-4")
+    assert parsed["list_price"] == 1950 and parsed["property_type"] == "Multiplex"
+    assert parsed["sqft_min"] is None  # a lone "5000" is no size
+    assert parsed["portion"] == "Main Floor, Second Floor"
+    assert parsed["fee_includes"] == "Heat, Hydro, Water"
+
+
+def test_a_rental_shows_what_a_tenant_needs():
+    snap = Snapshot(possession_date="Immediately", lease_term="1 Year", furnished="No", portion="Basement",
+                    parking="1 space", ensuite_laundry="Yes", fee_includes="None", pets="Restrictions")
+    assert detailtabs.rental_facts(snap) == [
+        ("Available", "Immediately"), ("Lease", "1 Year"), ("Furnished", "No"), ("Part rented", "Basement"),
+        ("Parking", "1 space"), ("Laundry", "In suite"), ("Rent includes", "No utilities"),
+        ("Pets", "Restrictions")]
+    labels = [label for label, _ in detailtabs.highlights(snap, 3, rental=True)]
+    assert labels[:5] == ["Available", "Lease", "Furnished", "Part Rented", "Pets"]
+    assert "Building Insurance" not in [label for label, _ in detailtabs.utilities(snap, rental=True)]
 
 
 def test_a_unit_for_sale_is_not_a_rental():

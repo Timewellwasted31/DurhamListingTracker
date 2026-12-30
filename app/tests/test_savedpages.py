@@ -57,7 +57,7 @@ def test_refresh_fills_each_kind_of_data_a_page_has(env):
     bare = env("https://example.com/2", "nothing")
     assert savedpages.refresh() == {"price history": 1, "earlier sales": 1, "photos": 1, "area sales": 0,
                                     "fee inclusions": 0, "statuses": 0,
-                                    "other homes' photos removed": 0, "details": 0}
+                                    "other homes' photos removed": 0, "details": 0, "rentals": 0}
     assert len(db.get_listing_images(full)) == 2
     assert db.get_price_histories(full)[full][0] == "2026-06-01"
     assert db.get_past_sales() == {full: [("2015-05-11", 338800.0)]}
@@ -75,7 +75,7 @@ def test_refresh_runs_once_per_version(env, monkeypatch):
     assert savedpages.refresh()["photos"] == 1
     assert savedpages.refresh() == {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0,
                                     "fee inclusions": 0, "statuses": 0,
-                                    "other homes' photos removed": 0, "details": 0}
+                                    "other homes' photos removed": 0, "details": 0, "rentals": 0}
     monkeypatch.setattr(savedpages, "PAGE_DATA_VERSION", savedpages.PAGE_DATA_VERSION + 1)
     env("https://example.com/2", "photos")
     assert savedpages.refresh()["photos"] == 1  # a new version reads every page again
@@ -118,3 +118,20 @@ def test_refresh_fills_condos_ca_details_left_blank(env, monkeypatch):
     snap = db.get_latest_snapshot(lid)
     assert (snap.exposure, snap.locker, snap.parking) == ("S", "Exclusive", "1 space")
     assert snap.list_price == 500000.0  # only the blank details, nothing else
+
+
+def test_a_rental_takes_its_rent_and_terms_from_its_saved_page(env, monkeypatch):
+    # strata.ca rentals were saved with a sale's price on their page; the page's own rent replaces it
+    class RentalAdapter(StubAdapter):
+        def parse(self, html, url=""):
+            return {"is_rental": True, "list_price": 3000.0, "status": "SOLD", "furnished": "No",
+                    "lease_term": "1 Year", "fee_includes": "Water, Parking"}
+    monkeypatch.setattr("listingtracker.fetcher.get_adapter_for_url", lambda url: RentalAdapter())
+    rental = env("https://example.com/rent", "page")
+    sale = env("https://example.com/sale", "page")
+    db.set_listing_deal(rental, "rent")
+    assert savedpages.refresh()["rentals"] == 1
+    snap = db.get_latest_snapshot(rental)
+    assert (snap.list_price, snap.status, snap.furnished, snap.lease_term, snap.fee_includes) == (
+        3000.0, Status.SOLD, "No", "1 Year", "Water, Parking")
+    assert db.get_latest_snapshot(sale).list_price == 500000.0  # a home for sale is left alone

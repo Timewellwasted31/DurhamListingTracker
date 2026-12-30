@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 #      homes shown on a listing's page removed
 #   7: condos.ca read from the listing's own data: list date (days on market), balcony, exposure,
 #      locker, parking, possession, ensuite laundry, building age
-PAGE_DATA_VERSION = 7
+PAGE_DATA_VERSION = 8
 STATE_KEY = "page_data_version"
 # Sites whose status reading improved, so a listing's latest status is re-read from its saved page
 # (only these: an older page from another site can read differently for other reasons)
@@ -33,6 +33,11 @@ STATUS_REREAD = {"condos.ca"}
 # Sites whose page details (balcony, exposure, locker…) are now read better: a listing's blank
 # details are filled from its saved page
 DETAILS_REREAD = {"condos.ca"}
+# A rental's details, re-read from its latest saved page: strata.ca rentals took a sale's price (the
+# rent is now read from the page's own listing), and a rental's terms are kept now
+RENTAL_REREAD = ("list_price", "furnished", "lease_term", "pets", "portion", "possession_date",
+                 "rent_controlled", "fee_includes", "parking", "sqft_min", "sqft_max", "property_type",
+                 "ensuite_laundry", "broker")
 
 
 def newest_pages() -> dict[int, tuple[str, Path]]:
@@ -57,12 +62,13 @@ def refresh(force: bool = False) -> dict[str, int]:
     from listingtracker.fetcher import get_adapter_for_url
 
     filled = {"price history": 0, "earlier sales": 0, "photos": 0, "area sales": 0, "fee inclusions": 0,
-              "statuses": 0, "other homes' photos removed": 0, "details": 0}
+              "statuses": 0, "other homes' photos removed": 0, "details": 0, "rentals": 0}
     if not force and db.get_state(STATE_KEY) == str(PAGE_DATA_VERSION):
         return filled
     filled["other homes' photos removed"] = db.drop_other_homes_pictures()
     has_photos = set(db.get_first_image_urls())
     latest = db.get_all_latest_snapshots()
+    rentals = {lst.id for lst in db.get_all_listings(active_only=False) if lst.deal == "rent"}
 
     for listing_id, (url, path) in newest_pages().items():
         adapter = get_adapter_for_url(url)
@@ -96,6 +102,8 @@ def refresh(force: bool = False) -> dict[str, int]:
                 db.set_snapshot_status(snap.id, status)
                 logger.info("Listing %s is %s by its saved page (was %s)", listing_id, status, snap.status.value)
                 filled["statuses"] += 1
+            if listing_id in rentals and parsed.get("is_rental") and snap and str(snap.id) == path.name.split(".")[0]:
+                filled["rentals"] += _reread_rental(snap, parsed)
             if listing_id not in has_photos:
                 urls = adapter.extract_images(html, url=url)
                 if urls:
@@ -107,6 +115,26 @@ def refresh(force: bool = False) -> dict[str, int]:
     db.set_state(STATE_KEY, str(PAGE_DATA_VERSION))
     logger.info("Refreshed from saved pages: %s", filled)
     return filled
+
+
+def _reread_rental(snap, parsed: dict) -> int:
+    """Set a rental's latest snapshot to what its saved page says (RENTAL_REREAD, and the status);
+    1 when anything changed."""
+    from listingtracker import db
+    fields = {k: parsed[k] for k in RENTAL_REREAD if parsed.get(k) not in (None, "")}
+    if (snap.sqft_min or 100) < 100 and not parsed.get("sqft_min"):  # a stray number, not a size
+        fields["sqft_min"] = fields["sqft_max"] = None
+    changed = {k: v for k, v in fields.items() if getattr(snap, k, None) != v}
+    if changed:
+        db.update_snapshot_fields(snap.id, changed)
+    status = parsed.get("status")
+    if status and status not in ("UNKNOWN", "BLOCKED") and status != snap.status.value:
+        db.set_snapshot_status(snap.id, status)
+        changed["status"] = status
+    if "list_price" in changed:
+        logger.info("Rental %s: rent $%s by its saved page (was $%s)", snap.listing_id,
+                    f"{changed['list_price']:,.0f}", f"{snap.list_price or 0:,.0f}")
+    return 1 if changed else 0
 
 
 LINKS_STATE_KEY = "links_from_logs"

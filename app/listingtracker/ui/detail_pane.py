@@ -485,7 +485,7 @@ class DetailPane(QWidget):
         self.chart_layout.setContentsMargins(0, 8, 0, 0)
 
         chart_header = QHBoxLayout()
-        chart_title = QLabel("Price History")
+        chart_title = self._chart_title = QLabel("Price History")
         chart_title.setStyleSheet("color: #81d4fa; font-size: 12px; font-weight: bold;")
         chart_header.addWidget(chart_title)
         chart_header.addStretch()
@@ -662,8 +662,10 @@ class DetailPane(QWidget):
         # Price hero
         sold = self._prices.sold
         if snap and snap.list_price and rentals.is_rental(listing):
-            self.price_hero.setText(f'${snap.list_price:,.0f}&nbsp;&nbsp;<span style="font-size:12px; '
-                                    f'font-weight:normal; color:#999;">a month</span>')
+            # The monthly rent where a sale shows its asking price, the year's rent smaller beside it
+            self.price_hero.setText(f'${snap.list_price:,.0f}<span style="font-size:14px;">/mo</span>&nbsp;&nbsp;'
+                                    f'<span style="font-size:12px; font-weight:normal; color:#999;">'
+                                    f'${snap.list_price * 12:,.0f}/yr</span>')
             self.price_hero.setVisible(True)
         elif snap and sold:
             # A sold listing leads with what it sold for, and when, beside what it asked
@@ -776,8 +778,12 @@ class DetailPane(QWidget):
         else:
             self.stats_label.setVisible(False)
 
-        if snap.property_type:
-            self.type_label.setText(snap.property_type)
+        # A rental's terms under its type: when it's free, the lease, what the rent includes
+        terms = ([f"{label}: {value}" for label, value in detailtabs.rental_facts(snap) if label != "Parking"]
+                 if rentals.is_rental(listing) else [])
+        if snap.property_type or terms:
+            self.type_label.setText("  ·  ".join(([snap.property_type] if snap.property_type else []) + terms))
+            self.type_label.setWordWrap(True)
             self.type_label.setVisible(True)
         else:
             self.type_label.setVisible(False)
@@ -903,7 +909,8 @@ class DetailPane(QWidget):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(6)
 
-        items = detailtabs.highlights(snap, self._prices.days_on_market)
+        items = detailtabs.highlights(snap, self._prices.days_on_market,
+                                      rental=bool(self._listing and rentals.is_rental(self._listing)))
 
         for i, (label, value) in enumerate(items):
             col = (i % 2) * 2
@@ -926,7 +933,8 @@ class DetailPane(QWidget):
         grid.setHorizontalSpacing(24)
         grid.setVerticalSpacing(6)
 
-        items = detailtabs.utilities(snap)
+        rental = bool(self._listing and rentals.is_rental(self._listing))
+        items = detailtabs.utilities(snap, rental=rental)
 
         for i, (label, value) in enumerate(items):
             col = (i % 2) * 2
@@ -943,7 +951,7 @@ class DetailPane(QWidget):
 
         from listingtracker import utilitycosts
         cost_lbl = QLabel("Utilities you'd pay: " + utilitycosts.describe(
-            utilitycosts.estimate(snap, self._listing.city if self._listing else "")))
+            utilitycosts.estimate(snap, self._listing.city if self._listing else ""), rental=rental))
         cost_lbl.setStyleSheet("color: #ddd; font-size: 12px; margin-top: 8px;")
         cost_lbl.setWordWrap(True)
         layout.addWidget(cost_lbl)
@@ -953,7 +961,8 @@ class DetailPane(QWidget):
             sep.setFrameShape(QFrame.Shape.HLine)
             sep.setStyleSheet("color: #333; margin: 8px 0;")
             layout.addWidget(sep)
-            inc_lbl = QLabel(f"Fee includes: {self._clean_field(fee_includes)}")
+            inc_lbl = QLabel(f"Rent includes: {detailtabs.included_in_rent(snap)}" if rental
+                             else f"Fee includes: {self._clean_field(fee_includes)}")
             inc_lbl.setStyleSheet("color: #888; font-size: 11px;")
             inc_lbl.setWordWrap(True)
             layout.addWidget(inc_lbl)
@@ -2210,7 +2219,9 @@ class DetailPane(QWidget):
         return "—"
 
     def _update_forecast(self):
-        fc = self._prices.forecast
+        rental = bool(self._listing and rentals.is_rental(self._listing))
+        self._chart_title.setText("Rent History" if rental else "Price History")
+        fc = None if rental else self._prices.forecast  # sale prices' cuts: no guide to a rent
         self.forecast_label.setVisible(fc is not None)
         if not fc:
             return

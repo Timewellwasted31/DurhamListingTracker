@@ -83,6 +83,12 @@ class Snapshot:
     outdoor_space: Optional[str] = None
     possession_date: Optional[str] = None
     rent_controlled: Optional[str] = None
+    # A rental's terms: "No"/"Yes"/"Partially"; "1 Year"; "No"/"Restrictions"; the part of the
+    # house that's rented ("Entire Property", "Basement")
+    furnished: Optional[str] = None
+    lease_term: Optional[str] = None
+    pets: Optional[str] = None
+    portion: Optional[str] = None
     power_of_sale: Optional[bool] = None
     raw_html_path: Optional[str] = None
     parse_errors: Optional[str] = None

@@ -269,6 +269,8 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
   margin-top: 8px;
 }
 .card-price.sold { color: var(--red); }
+/* A rental's monthly rent, with the year's rent smaller beside it */
+.per { font-size: .6em; font-weight: 600; }
 /* What the seller likely paid, in smaller text beside the asking price */
 .bought { font-size: 12px; font-weight: 500; color: var(--text2); margin-left: 8px; white-space: nowrap; }
 .bought-detail { font-size: 13px; color: var(--text2); margin-top: 4px; }
@@ -1675,8 +1677,8 @@ function renderListings() {
           </div>
           <div class="card-meta">${meta || escHtml(l.city || l.site)}</div>
           <div class="card-price ${st.sold ? 'sold' : ''}">${l.sold
-            ? formatPrice(l.sold[1]) + `<span class="bought">${isRent(l) ? 'Rented' : 'Sold'} ${formatDate(l.sold[0])}</span>`
-            : isRent(l) ? (l.price ? formatPrice(l.price) + '<span class="bought">a month</span>' : 'No rent')
+            ? formatPrice(l.sold[1]) + (isRent(l) ? '<span class="per">/mo</span>' : '') + `<span class="bought">${isRent(l) ? 'Rented' : 'Sold'} ${formatDate(l.sold[0])}</span>`
+            : isRent(l) ? (l.price ? rentPrice(l.price) : 'No rent')
             : (l.price ? formatPrice(l.price) : 'No price') + boughtTag(l.bought, l.bought_est)}</div>
           ${l.below_needs ? `<div class="card-below">${l.below_needs.map(escHtml).join('<br>')}</div>` : ''}
           ${l.change && l.change.changes.length ? `<div class="card-change">${l.change.changes.map(escHtml).join('<br>')}</div>` : ''}
@@ -2129,8 +2131,20 @@ function renderDetail() {
   const sqftLo = snap.sqft_min || snap.sqft_max;
   const sqftRange = sqftLo && (sqftLo.toLocaleString() +
     (snap.sqft_max && snap.sqft_max !== sqftLo ? ' - ' + snap.sqft_max.toLocaleString() : ''));
-  const fields = [
-    ['Rent', d.deal === 'rent' && snap.list_price && formatPrice(snap.list_price) + '/mo'],
+  const rent = d.deal === 'rent';
+  const allIn = rent && d.tabs && d.tabs.rent && d.tabs.rent.monthly;
+  const fields = rent ? [
+    ['Monthly all-in', allIn && formatPrice(allIn) + '/mo'],
+    ['Status', st.label],
+    ['Beds', snap.beds],
+    ['Baths', snap.baths],
+    ['Sqft', sqftRange],
+    ...(d.rental_facts || []),
+    ['Type', snap.property_type],
+    ['Listed', formatDate(d.list_date)],
+    ['Rented', d.sold && formatDate(d.sold[0])],
+    ['Broker', snap.broker],
+  ].filter(([, value]) => value != null && value !== '') : [
     ['Status', st.label],
     ['Beds', snap.beds],
     ['Baths', snap.baths],
@@ -2173,7 +2187,7 @@ function renderDetail() {
       </div>`;
   }
 
-  const historyHtml = renderPriceHistory(d.price_history || []) + renderPastSales(d.past_sales || []);
+  const historyHtml = renderPriceHistory(d.price_history || [], rent) + renderPastSales(d.past_sales || []);
   const forecastHtml = renderForecast(d.next_drop);
 
   const place = [d.city, d.neighbourhood, d.building_name].filter(Boolean).map(escHtml).join(' &middot; ');
@@ -2182,11 +2196,12 @@ function renderDetail() {
     ${galleryHtml}
     <div class="detail-content">
       <div class="detail-price ${st.sold ? 'sold' : ''}">
-        ${d.sold ? formatPrice(d.sold[1]) : snap.list_price ? formatPrice(snap.list_price) : 'No price'}
+        ${rent ? (d.sold ? formatPrice(d.sold[1]) + '<span class="per">/mo</span>' : snap.list_price ? rentPrice(snap.list_price) : 'No rent')
+          : d.sold ? formatPrice(d.sold[1]) : snap.list_price ? formatPrice(snap.list_price) : 'No price'}
         <span class="detail-status-badge badge ${st.cls}">${st.label}</span>
       </div>
-      ${soldLine(d.sold, snap.list_price)}
-      ${d.sold ? boughtLine(d.bought, d.sold[1], d.bought_estimate, 'sold')
+      ${rent ? rentedLine(d.sold, snap.list_price) : soldLine(d.sold, snap.list_price)}
+      ${rent ? '' : d.sold ? boughtLine(d.bought, d.sold[1], d.bought_estimate, 'sold')
                : boughtLine(d.bought, snap.list_price, d.bought_estimate)}
       <div style="color: var(--text2); margin-top:4px; font-size:14px">${place}</div>
       ${d.mls_number ? `<div style="color:var(--text2); font-size:12px; margin-top:2px">MLS# ${escHtml(d.mls_number)}</div>` : ''}
@@ -2240,8 +2255,8 @@ function renderTabs() {
     case 'highlights': body.innerHTML = pairGrid(t.highlights); break;
     case 'utilities': body.innerHTML = pairGrid(t.utilities)
       + (t.utility_costs ? `<div class="afford-note" style="color:var(--text)">Utilities you'd pay: ${escHtml(t.utility_costs)}</div>` : '')
-      + (t.fee_includes
-      ? `<div class="afford-note">Fee includes: ${escHtml(t.fee_includes)}</div>` : ''); break;
+      + (t.included ? `<div class="afford-note">Rent includes: ${escHtml(t.included)}</div>`
+      : t.fee_includes ? `<div class="afford-note">Fee includes: ${escHtml(t.fee_includes)}</div>` : ''); break;
     case 'budget': body.innerHTML = pairGrid(t.budget) + renderBudgetTarget(t.budget_target)
       + renderAffordability(d.affordability) + '<div id="offerSuggestions"></div>';
       loadOfferSuggestions(d.id); break;
@@ -2908,7 +2923,7 @@ function renderBuildingSales(b) {
 }
 
 // Asking prices as [date, price] pairs, one per change, oldest first; shown newest first
-function renderPriceHistory(points) {
+function renderPriceHistory(points, rent = false) {
   if (!points.length) return '';
   const [firstDate, firstPrice] = points[0];
   const current = points[points.length - 1][1];
@@ -2930,7 +2945,7 @@ function renderPriceHistory(points) {
     };
   }).reverse();
 
-  return `<div class="section-title">Price History</div>
+  return `<div class="section-title">${rent ? 'Rent History' : 'Price History'}</div>
     <div class="history-summary">${summary}</div>` + rows.map(r => `
       <div class="history-item">
         <div>
@@ -2938,7 +2953,7 @@ function renderPriceHistory(points) {
           <div class="history-note">${r.note}</div>
         </div>
         <div>
-          <div class="history-price">${formatPrice(r.price)}</div>
+          <div class="history-price">${formatPrice(r.price)}${rent ? '/mo' : ''}</div>
           ${r.change}
         </div>
       </div>`).join('');
@@ -2946,6 +2961,10 @@ function renderPriceHistory(points) {
 
 // What the seller likely paid: the home's last sale before this listing as [date, price], or,
 // with no sale on record, an estimate as [year, price] from similar homes' sales
+// A rental's price: the monthly rent, the year's rent smaller beside it (where a sale's asking
+// price and what the seller paid go)
+const rentPrice = rent => `${formatPrice(rent)}<span class="per">/mo</span><span class="bought">${formatPrice(rent * 12)}/yr</span>`;
+
 function boughtTag(b, est) {
   if (b) return `<span class="bought">Bought ${formatPrice(b[1])} &middot; ${b[0].slice(0, 4)}</span>`;
   if (est) return `<span class="bought">Est. ${formatPrice(est[1])} &middot; ~${est[0]}</span>`;
@@ -2957,6 +2976,12 @@ function soldLine(sold, asking) {
   if (!sold) return '';
   const diff = asking ? ` <span class="${sold[1] < asking ? 'down' : 'up'}">(${signedMoney(sold[1] - asking)}, ${pct(sold[1] - asking, asking)})</span>` : '';
   return `<div class="bought-detail">Sold on ${formatDate(sold[0])}${asking ? ` &middot; asked ${formatPrice(asking)}` + diff : ''}</div>`;
+}
+
+// When a rental was rented, against the rent it asked
+function rentedLine(sold, asking) {
+  if (!sold) return '';
+  return `<div class="bought-detail">Rented on ${formatDate(sold[0])}${asking && asking !== sold[1] ? ` &middot; asked ${formatPrice(asking)}/mo` : ''}</div>`;
 }
 
 function askingVsPaid(asking, paid, label = 'asking') {

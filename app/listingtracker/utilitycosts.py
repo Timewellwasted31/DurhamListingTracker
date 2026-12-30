@@ -86,16 +86,17 @@ def estimate(snap, city: Optional[str] = "") -> dict:
             "city": (city or "").strip() or "Durham", "known": inc is not None}
 
 
-def describe(est: dict) -> str:
+def describe(est: dict, rental: bool = False) -> str:
     """What the owner pays for utilities, for "Utilities you'd pay: ...": 'about $190/mo: hydro
     $85, heat $60 and water $45 (Oshawa averages for an apartment this size)'."""
     if not est["lines"]:
-        return "none, the fee covers hydro, heat and water"
+        return f"none, the {'rent' if rental else 'fee'} covers hydro, heat and water"
     parts = [f"{u} ${v:,}" for u, v in est["lines"]]
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     kind = {"apartment": "an apartment", "townhouse": "a townhouse", "semi": "a semi",
             "detached": "a house"}[est["type"]]
-    note = "" if est["known"] else "; the listing doesn't say what the fee covers, so all are counted"
+    note = "" if est["known"] else (f"; the listing doesn't say what the {'rent' if rental else 'fee'} "
+                                    "covers, so all are counted")
     return f"about ${est['total']:,}/mo: {listed} ({est['city']} averages for {kind} this size{note})"
 
 

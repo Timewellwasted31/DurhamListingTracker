@@ -49,10 +49,14 @@ class StrataAdapter(SiteAdapter):
         # Determine target unit from URL (e.g. /unit-801)
         target_unit = self._unit_from_url(url)
 
-        # Try to find listing data in the RSC payload
-        listing = self._find_listing_in_rsc(rsc, target_unit)
+        # A rental is read from the page's own listing data: the other listings on its page are
+        # sales (and the unit's past sales), whose prices aren't its rent
+        rental = self._own_rental(rsc)
+        listing = None if rental else self._find_listing_in_rsc(rsc, target_unit)
 
-        if listing:
+        if rental:
+            result.update(self._from_rental(rental))
+        elif listing:
             result["address"] = listing.get("address", "")
             result["unit"] = listing.get("unit")
             result["mls_number"] = listing.get("mlsNumber")
@@ -122,7 +126,7 @@ class StrataAdapter(SiteAdapter):
             fb = self._taxes_fallback(html)
             if fb:
                 result["taxes_annual"] = fb
-        if result.get("sqft_min") is None:
+        if result.get("sqft_min") is None and not rental:
             sq = self._sqft_fallback(html)
             result.setdefault("sqft_min", sq[0])
             result.setdefault("sqft_max", sq[1])
@@ -144,7 +148,7 @@ class StrataAdapter(SiteAdapter):
             result["ensuite_laundry"] = self._ensuite_laundry_fallback(html)
         if not result.get("outdoor_space"):
             result["outdoor_space"] = self._outdoor_space_fallback(html)
-        if not result.get("possession_date"):
+        if not result.get("possession_date") and not rental:
             result["possession_date"] = self._possession_fallback(html)
         if not result.get("rent_controlled"):
             result["rent_controlled"] = self._rent_controlled_fallback(html)
@@ -163,7 +167,7 @@ class StrataAdapter(SiteAdapter):
             result["unit"] = m.group(1).upper() if m else None
 
         # Detect rental listings via HTML-level signals
-        if self._is_rental_page(html, rsc):
+        if rental or self._is_rental_page(html, rsc):
             result["is_rental"] = True
 
         # Detect power of sale / distressed sale
@@ -208,6 +212,76 @@ class StrataAdapter(SiteAdapter):
         page carries none. Other units' listings on the page come after it."""
         i = rsc.find('"staticProps":{"listing":')
         return rsc[i:i + 30000] if i >= 0 else ""
+
+    @staticmethod
+    def _own_rental(rsc: str) -> Optional[dict]:
+        """The page's own listing (a condo's "propertyListing" or a house's "freeholdListing") when
+        it's for rent, else None."""
+        key = '"staticProps":{"listing":'
+        i = rsc.find(key)
+        if i < 0:
+            return None
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(rsc, i + len(key))
+        except ValueError:
+            return None
+        rec = (obj.get("propertyListing") or obj.get("freeholdListing")) if isinstance(obj, dict) else None
+        if isinstance(rec, dict) and str(rec.get("ownershipPreference") or "").upper() == "RENT":
+            return rec
+        return None
+
+    @classmethod
+    def _from_rental(cls, rec: dict) -> dict:
+        """A rental's details, by the app's field names, from its own listing data: the rent, the
+        lease's terms and what the rent includes."""
+        def num(v, kind=float):
+            try:
+                return kind(float(v)) if v not in (None, "") else None
+            except (TypeError, ValueError):
+                return None
+
+        def text(v):
+            v = str(v).strip() if v is not None else ""
+            return v if v and v.lower() not in ("null", "none", "unknown") else None
+
+        out = {"address": rec.get("address") or "", "unit": text(rec.get("unit")),
+               "mls_number": text(rec.get("mlsNumber")), "list_price": num(rec.get("listPrice")),
+               "beds": num(rec.get("bedroomCount"), int), "baths": num(rec.get("bathroomCount"), int),
+               "broker": text(rec.get("brokerage")), "possession_date": text(rec.get("possession")),
+               "property_type": text(rec.get("propertySubType")) or text(rec.get("type")),
+               "exposure": text(rec.get("exposure")), "furnished": text(rec.get("furnishedString")),
+               "lease_term": text(rec.get("leaseTerms")), "portion": text(rec.get("portionOfPropertyForLease")),
+               "status": cls._map_status(rec.get("propertyListingState") or rec.get("freeholdListingState") or "")}
+        out["portion"] = out["portion"] and out["portion"].replace(",", ", ")
+        low, high = num(rec.get("sqftSizeLow"), int), num(rec.get("sqftSizeHigh"), int)
+        if low and (high or low < 5000):  # a house's "5000" alone is no size
+            out["sqft_min"], out["sqft_max"] = low, high or low
+        spaces = num(rec.get("parkingSpaces"), int)
+        if spaces is not None:
+            out["parking"] = "None" if spaces == 0 else f"{spaces} space{'s' if spaces != 1 else ''}"
+        if rec.get("ensuiteLaundry") is not None:
+            out["ensuite_laundry"] = "Yes" if rec["ensuiteLaundry"] else "No"
+        if text(rec.get("outdoorSpace")):
+            out["outdoor_space"] = rec["outdoorSpace"]
+        if text(rec.get("lockerText")):
+            out["locker"] = rec["lockerText"]
+        out["rent_controlled"] = {"RENT_CONTROLLED": "Yes", "NOT_RENT_CONTROLLED": "No"}.get(
+            rec.get("rentControlStatus") or "")
+        # What the rent includes ("Heat, Water, Parking"); "None" when it says it includes nothing
+        said = [rec.get(k) for k in ("includesHeat", "includesHydro", "includesWater")]
+        if any(v is not None for v in said):
+            names = [n for n, k in (("Heat", "includesHeat"), ("Hydro", "includesHydro"),
+                                    ("Water", "includesWater"), ("Air Conditioning", "includesAirConditioning"),
+                                    ("Parking", "parkingIncluded")) if rec.get(k)]
+            out["fee_includes"] = ", ".join(names) or "None"
+        if str(rec.get("listDate") or "")[:10]:
+            out["list_date"] = str(rec["listDate"])[:10]
+        out["price_history"] = sorted((e["priceDate"][:10], float(e["price"])) for e in rec.get("listPrices") or []
+                                      if isinstance(e, dict) and e.get("price") and e.get("priceDate"))
+        if not out["price_history"]:
+            out.pop("price_history")
+        out["past_sales"] = []  # a rental's page lists the unit's sales: not what the tenant pays
+        return out
 
     @classmethod
     def _is_rental_page(cls, html: str, rsc: str = "") -> bool:

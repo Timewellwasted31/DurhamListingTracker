@@ -370,6 +370,10 @@ def fetch_listing(
             outdoor_space=parsed.get("outdoor_space"),
             possession_date=parsed.get("possession_date"),
             rent_controlled=parsed.get("rent_controlled"),
+            furnished=parsed.get("furnished"),
+            lease_term=parsed.get("lease_term"),
+            pets=parsed.get("pets"),
+            portion=parsed.get("portion"),
             power_of_sale=parsed.get("power_of_sale"),
             parse_errors=parsed.get("parse_errors"),
         )

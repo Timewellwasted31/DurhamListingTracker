@@ -108,7 +108,9 @@ def sanitize_exposure(raw: Optional[str]) -> str:
 
 # --- Highlights, Utilities, Budget, Value ---
 
-def highlights(snap: Snapshot, days_on_market: Optional[int]) -> list[tuple[str, str]]:
+def highlights(snap: Snapshot, days_on_market: Optional[int], rental: bool = False) -> list[tuple[str, str]]:
+    if rental:
+        return rental_highlights(snap, days_on_market)
     return [
         ("Balcony", clean_field(snap.outdoor_space) if snap.outdoor_space else "—"),
         ("Exposure", sanitize_exposure(snap.exposure)),
@@ -121,9 +123,45 @@ def highlights(snap: Snapshot, days_on_market: Optional[int]) -> list[tuple[str,
     ]
 
 
-def utilities(snap: Snapshot) -> list[tuple[str, str]]:
-    """What the maintenance fee covers; "Included" / "Not Included" for each utility, or "—" when
-    the listing doesn't say what the fee covers."""
+def rental_highlights(snap: Snapshot, days_on_market: Optional[int]) -> list[tuple[str, str]]:
+    """What a tenant needs to know: when it's free, the lease, what comes with it."""
+    return [
+        ("Available", snap.possession_date or "—"),
+        ("Lease", snap.lease_term or "—"),
+        ("Furnished", snap.furnished or "—"),
+        ("Part Rented", snap.portion or "—"),
+        ("Pets", snap.pets or "—"),
+        ("Rent Controlled", snap.rent_controlled or "—"),
+        ("Balcony", clean_field(snap.outdoor_space) if snap.outdoor_space else "—"),
+        ("Exposure", sanitize_exposure(snap.exposure)),
+        ("Locker", clean_field(snap.locker) if snap.locker else "—"),
+        ("Days on Market", f"{days_on_market} days" if days_on_market else "—"),
+    ]
+
+
+def rental_facts(snap: Snapshot) -> list[tuple[str, str]]:
+    """A rental's terms in a line each, for the top of its page: only what the listing says."""
+    included = included_in_rent(snap)
+    return [(label, value) for label, value in (
+        ("Available", snap.possession_date), ("Lease", snap.lease_term), ("Furnished", snap.furnished),
+        ("Part rented", snap.portion if snap.portion and snap.portion != "Entire Property" else None),
+        ("Parking", clean_field(snap.parking) if snap.parking else None),
+        ("Laundry", {"Yes": "In suite", "No": "Not in suite"}.get(snap.ensuite_laundry or "")),
+        ("Rent includes", included), ("Pets", snap.pets)) if value]
+
+
+def included_in_rent(snap: Snapshot) -> Optional[str]:
+    """What the rent covers, as the listing says ("Heat, Water, Parking"); "No utilities" when it
+    says none; None when it doesn't say."""
+    text = clean_field(snap.fee_includes) if snap.fee_includes else ""
+    if not text:
+        return None
+    return "No utilities" if text.strip().lower() == "none" else text
+
+
+def utilities(snap: Snapshot, rental: bool = False) -> list[tuple[str, str]]:
+    """What the maintenance fee (a rental: the rent) covers; "Included" / "Not Included" for each
+    utility, or "—" when the listing doesn't say what the fee covers."""
     inc = (snap.fee_includes or "").lower()
 
     def covered(word: str) -> str:
@@ -137,7 +175,7 @@ def utilities(snap: Snapshot) -> list[tuple[str, str]]:
         ("Water", covered("water")),
         ("Air Conditioning", covered("air")),
         ("Parking", clean_field(snap.parking) if snap.parking else covered("parking")),
-        ("Building Insurance", covered("insurance")),
+        *([] if rental else [("Building Insurance", covered("insurance"))]),
         ("Ensuite Laundry", snap.ensuite_laundry or "—"),
     ]
 

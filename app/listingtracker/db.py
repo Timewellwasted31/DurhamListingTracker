@@ -16,7 +16,8 @@ from listingtracker.adapters.base import clean_text
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
+RENTAL_TERMS = ("furnished", "lease_term", "pets", "portion")  # a rental's terms (snapshot columns)
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -66,6 +67,10 @@ CREATE TABLE IF NOT EXISTS snapshots (
     outdoor_space TEXT,
     possession_date TEXT,
     rent_controlled TEXT,
+    furnished TEXT,
+    lease_term TEXT,
+    pets TEXT,
+    portion TEXT,
     power_of_sale INTEGER,
     raw_html_path TEXT,
     parse_errors TEXT
@@ -322,6 +327,12 @@ def init_db() -> None:
                 conn.execute("UPDATE schema_version SET version = 8")
                 conn.commit()
                 logger.info("Migrated database to version 8")
+                current = 8
+            if current < 9:
+                _migrate_v8_to_v9(conn)
+                conn.execute("UPDATE schema_version SET version = 9")
+                conn.commit()
+                logger.info("Migrated database to version 9")
 
 
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
@@ -389,6 +400,14 @@ def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
     existing = {r[1] for r in conn.execute("PRAGMA table_info(listings)").fetchall()}
     if "deal" not in existing:
         conn.execute("ALTER TABLE listings ADD COLUMN deal TEXT NOT NULL DEFAULT 'sale'")
+
+
+def _migrate_v8_to_v9(conn: sqlite3.Connection) -> None:
+    """A rental's terms: furnished, the lease, pets, and the part of the house that's rented."""
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(snapshots)").fetchall()}
+    for col in RENTAL_TERMS:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE snapshots ADD COLUMN {col} TEXT")
 
 
 def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
@@ -535,8 +554,9 @@ def add_snapshot(snapshot: Snapshot) -> int:
             "taxes_annual, beds, baths, sqft_min, sqft_max, parking, locker, "
             "balcony, exposure, days_on_market, site_estimate, broker, "
             "fee_includes, property_type, year_built, ensuite_laundry, outdoor_space, "
-            "possession_date, rent_controlled, power_of_sale, raw_html_path, parse_errors) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "possession_date, rent_controlled, furnished, lease_term, pets, portion, "
+            "power_of_sale, raw_html_path, parse_errors) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 snapshot.listing_id,
                 snapshot.fetched_at or datetime.utcnow().isoformat(),
@@ -562,6 +582,10 @@ def add_snapshot(snapshot: Snapshot) -> int:
                 snapshot.outdoor_space,
                 snapshot.possession_date,
                 snapshot.rent_controlled,
+                snapshot.furnished,
+                snapshot.lease_term,
+                snapshot.pets,
+                snapshot.portion,
                 1 if snapshot.power_of_sale else (0 if snapshot.power_of_sale is False else None),
                 snapshot.raw_html_path,
                 snapshot.parse_errors,
@@ -576,7 +600,7 @@ _UPDATABLE_SNAPSHOT_FIELDS = {
     "sqft_min", "sqft_max", "parking", "locker", "balcony", "exposure",
     "days_on_market", "site_estimate", "broker", "fee_includes",
     "property_type", "year_built", "ensuite_laundry", "outdoor_space",
-    "possession_date", "rent_controlled",
+    "possession_date", "rent_controlled", "furnished", "lease_term", "pets", "portion",
 }
 
 
@@ -1345,6 +1369,7 @@ def _row_to_snapshot(row: sqlite3.Row) -> Snapshot:
         outdoor_space=clean_text(row["outdoor_space"]) if "outdoor_space" in keys else None,
         possession_date=clean_text(row["possession_date"]) if "possession_date" in keys else None,
         rent_controlled=clean_text(row["rent_controlled"]) if "rent_controlled" in keys else None,
+        **{col: clean_text(row[col]) if col in keys else None for col in RENTAL_TERMS},
         power_of_sale=bool(row["power_of_sale"]) if "power_of_sale" in keys and row["power_of_sale"] is not None else None,
         raw_html_path=row["raw_html_path"],
         parse_errors=row["parse_errors"],

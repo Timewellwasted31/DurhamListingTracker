@@ -176,8 +176,9 @@ def list_listings(role: str = Depends(verify_api_key)):
     cards = []
     for lst in listings:
         snap = snapshots.get(lst.id)
-        bought = last_purchase(sales.get(lst.id, []), list_dates.get(lst.id))
-        est = None if bought else purchaseprice.estimate(purchaseprice.home_for(lst, snap, guesser), pool)
+        rental = lst.deal == "rent"  # a tenant pays the rent: what the owner paid isn't theirs to know
+        bought = None if rental else last_purchase(sales.get(lst.id, []), list_dates.get(lst.id))
+        est = None if bought or rental else purchaseprice.estimate(purchaseprice.home_for(lst, snap, guesser), pool)
         card = _summary(lst, snap, images.get(lst.id), bought, est,
                         own_sale(sales.get(lst.id, []), list_dates.get(lst.id), snap.status) if snap else None)
         money = _money(snap, cfg, lst.city, rental=lst.deal == "rent")
@@ -298,12 +299,13 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
     if not lst:
         raise HTTPException(status_code=404, detail="Listing not found")
 
-    from listingtracker import purchaseprice
+    from listingtracker import detailtabs, purchaseprice
 
     snapshots = get_snapshots_for_listing(listing_id)  # oldest first
     snap = snapshots[-1] if snapshots else None
     prices = summarize(listing_id, snapshots)
-    estimate = None if prices.bought else purchaseprice.estimate(
+    rental = lst.deal == "rent"  # what the tenant pays and gets: no purchase price or sales
+    estimate = None if prices.bought or rental else purchaseprice.estimate(
         purchaseprice.home_for(lst, snap, purchaseprice.type_guesser()), purchaseprice.sales_pool())
 
     peers = {}
@@ -325,14 +327,15 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         "list_date": prices.list_date,
         "days_on_market": prices.days_on_market,
         "price_history": [[d.isoformat(), p] for d, p in prices.points],
-        "next_drop": prices.forecast.to_dict() if prices.forecast else None,
-        "past_sales": [list(s) for s in prices.past_sales] or None,
-        "bought": list(prices.bought) if prices.bought else None,
+        "next_drop": prices.forecast.to_dict() if prices.forecast and not rental else None,
+        "past_sales": None if rental else [list(s) for s in prices.past_sales] or None,
+        "bought": list(prices.bought) if prices.bought and not rental else None,
+        "rental_facts": ([list(f) for f in detailtabs.rental_facts(snap)] or None) if rental and snap else None,
         "sold": list(prices.sold) if prices.sold else None,
         "bought_estimate": estimate.to_dict() if estimate else None,
         "affordability": None if _private_finances(role) else _affordability(snap, *_buyer(), lst.city,
                                                                               rental=lst.deal == "rent"),
-        "building_sales": building,
+        "building_sales": None if rental else building,
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "links": _links(listing_id),
         "peer_stats": peers,
@@ -408,9 +411,10 @@ def _rental_tabs(lst, snap, dom, cfg, profile, utilities) -> dict:
     """A rental's tabs: no offer, mortgage or budget, its own value score and monthly cost."""
     from listingtracker import detailtabs, rentals, utilitycosts
     tabs = {
-        "highlights": detailtabs.highlights(snap, dom),
-        "utilities": detailtabs.utilities(snap),
-        "utility_costs": utilitycosts.describe(utilities),
+        "highlights": detailtabs.highlights(snap, dom, rental=True),
+        "utilities": detailtabs.utilities(snap, rental=True),
+        "included": detailtabs.included_in_rent(snap),
+        "utility_costs": utilitycosts.describe(utilities, rental=True),
         "commute": bool(profile and (profile.home_point() or profile.work_point())),
     }
     if snap.list_price:
