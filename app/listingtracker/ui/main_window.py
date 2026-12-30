@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QPushButton, QLabel, QProgressBar,
     QCheckBox, QLineEdit, QComboBox, QInputDialog, QMessageBox,
     QFrame, QAbstractItemView, QSpinBox, QDoubleSpinBox, QGroupBox,
-    QFormLayout, QApplication, QMenu, QScrollArea, QStackedWidget,
+    QFormLayout, QApplication, QMenu, QScrollArea, QStackedWidget, QDialog,
 )
 from PySide6.QtCore import Qt, QThread, Signal, QObject, QSize, QTimer, QRectF
 from PySide6.QtGui import QColor, QIcon, QPalette, QFont, QFontMetrics, QAction, QPainter, QLinearGradient, QBrush
@@ -860,16 +860,27 @@ class MainWindow(QMainWindow):
         sidebar_title.setObjectName("sidebarTitle")
         sidebar_layout.addWidget(sidebar_title)
 
-        # Filter/sort row
+        # Filter row: the Filter button opens every setting for the list; only the star filters at
+        # once. Under it, what the list is filtered and sorted by.
         filter_row = QHBoxLayout()
-        filter_row.setContentsMargins(8, 4, 8, 4)
+        filter_row.setContentsMargins(8, 4, 8, 0)
+        self.filter_btn = QPushButton("Filter")
+        self.filter_btn.setObjectName("recheckBtn")
+        self.filter_btn.setToolTip("Buying or renting, sorting, and what fits the budget")
+        self.filter_btn.clicked.connect(self._open_filters)
+        filter_row.addWidget(self.filter_btn)
+        filter_row.addStretch()
+        self.filter_dialog = QDialog(self)
+        self.filter_dialog.setWindowTitle("Filter & sort")
+        filter_form = QFormLayout(self.filter_dialog)
         # Homes to buy or to rent, when the profile looks for both
         self.deal_combo = QComboBox()
         self.deal_combo.addItems(["Buying", "Renting"])
-        self.deal_combo.setFixedHeight(24)
-        self.deal_combo.setVisible(False)
         self.deal_combo.currentTextChanged.connect(self._apply_filters)
-        filter_row.addWidget(self.deal_combo)
+        self.deal_label = QLabel("Looking at")
+        filter_form.addRow(self.deal_label, self.deal_combo)
+        self.deal_combo.setVisible(False)
+        self.deal_label.setVisible(False)
         self.sort_combo = QComboBox()
         self.sort_combo.addItems([
             "Default",
@@ -885,25 +896,35 @@ class MainWindow(QMainWindow):
             "Value Score (high-low)",
             "Value Score (low-high)",
         ])
-        self.sort_combo.setFixedHeight(24)
         self.sort_combo.currentTextChanged.connect(self._apply_filters)
-        filter_row.addWidget(self.sort_combo)
+        filter_form.addRow("Sort by", self.sort_combo)
 
-        self.filter_qualifies = QCheckBox("Qualifies")
+        self.filter_qualifies = QCheckBox("Only homes that qualify")
         self.filter_qualifies.stateChanged.connect(self._apply_filters)
-        filter_row.addWidget(self.filter_qualifies)
+        filter_form.addRow("Budget", self.filter_qualifies)
 
-        self.filter_pos = QCheckBox("POS")
+        self.filter_pos = QCheckBox("Only power of sale")
         self.filter_pos.setToolTip("Show only Power of Sale listings")
         self.filter_pos.stateChanged.connect(self._apply_filters)
-        filter_row.addWidget(self.filter_pos)
+        filter_form.addRow("", self.filter_pos)
 
-        self.filter_below_needs = QCheckBox("Below needs")
+        self.filter_below_needs = QCheckBox("Only homes below your needs")
         self.filter_below_needs.setToolTip(
             "Show only the homes under your profile's needs (size, bedrooms, bathrooms).\n"
             "They're left out of the list otherwise, except favourites.")
         self.filter_below_needs.stateChanged.connect(self._apply_filters)
-        filter_row.addWidget(self.filter_below_needs)
+        filter_form.addRow("", self.filter_below_needs)
+        filter_buttons = QHBoxLayout()
+        reset_btn = QPushButton("Reset")
+        reset_btn.clicked.connect(self._reset_filters)
+        done_btn = QPushButton("Done")
+        done_btn.setObjectName("recheckBtn")
+        done_btn.setDefault(True)
+        done_btn.clicked.connect(self.filter_dialog.accept)
+        filter_buttons.addWidget(reset_btn)
+        filter_buttons.addStretch()
+        filter_buttons.addWidget(done_btn)
+        filter_form.addRow(filter_buttons)
 
         self.filter_favorites = QCheckBox("★")
         self.filter_favorites.setToolTip("Show only favorited listings")
@@ -912,6 +933,10 @@ class MainWindow(QMainWindow):
         filter_row.addWidget(self.filter_favorites)
 
         sidebar_layout.addLayout(filter_row)
+        self.filter_summary = QLabel()
+        self.filter_summary.setWordWrap(True)
+        self.filter_summary.setStyleSheet("color: #81d4fa; font-size: 11px; padding: 2px 10px 4px;")
+        sidebar_layout.addWidget(self.filter_summary)
 
         self.listing_list = QListWidget()
         self.listing_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -1072,7 +1097,10 @@ class MainWindow(QMainWindow):
 
     def _update_profile_summary(self):
         p = self._active_profile
-        self.deal_combo.setVisible(bool(p and p.pursue_buying and p.pursue_renting))
+        both = bool(p and p.pursue_buying and p.pursue_renting)
+        self.deal_combo.setVisible(both)
+        self.deal_label.setVisible(both)
+        self._update_filter_summary()
         if not p:
             self.profile_summary.setText("")
             self.setWindowTitle("Durham Listing Tracker")
@@ -1617,7 +1645,36 @@ class MainWindow(QMainWindow):
             if listing:
                 webbrowser.open(listing.url)
 
+    def _open_filters(self):
+        self.filter_dialog.show()
+        self.filter_dialog.raise_()
+        self.filter_dialog.activateWindow()
+
+    def _reset_filters(self):
+        for box in (self.filter_qualifies, self.filter_pos, self.filter_below_needs, self.sort_combo):
+            box.blockSignals(True)
+        self.filter_qualifies.setChecked(False)
+        self.filter_pos.setChecked(False)
+        self.filter_below_needs.setChecked(False)
+        self.sort_combo.setCurrentIndex(0)
+        for box in (self.filter_qualifies, self.filter_pos, self.filter_below_needs, self.sort_combo):
+            box.blockSignals(False)
+        self._apply_filters()
+
+    def _update_filter_summary(self):
+        """Under the Filter button: only what the list is filtered and sorted by."""
+        set_ = [label for box, label in ((self.filter_qualifies, "Qualifies"), (self.filter_pos, "Power of sale"),
+                                         (self.filter_below_needs, "Below your needs")) if box.isChecked()]
+        if self.sort_combo.currentIndex() > 0:
+            set_.append(f"Sorted: {self.sort_combo.currentText()}")
+        self.filter_btn.setText(f"Filter ({len(set_)})" if set_ else "Filter")
+        shown = ([self.deal_combo.currentText()] if self.deal_combo.isVisibleTo(self.filter_dialog) else []) + set_
+        if self.filter_favorites.isChecked():
+            shown.append("★ Favourites")
+        self.filter_summary.setText("  ·  ".join(shown) or "All listings")
+
     def _apply_filters(self):
+        self._update_filter_summary()
         current_id = None
         item = self.listing_list.currentItem()
         if item:

@@ -189,6 +189,28 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
   border-color: var(--accent);
 }
 
+/* Filter: the button at the top, what's set under the title, and the page with every setting */
+.filter-btn { display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border-radius: 8px;
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text); font-size: 14px;
+  font-weight: 600; font-family: inherit; cursor: pointer; }
+.filter-btn.on { border-color: var(--accent2); color: #fff; }
+.filter-count { background: var(--accent); color: #fff; border-radius: 10px; font-size: 11px; font-weight: 800;
+  padding: 1px 7px; }
+.filter-count:empty { display: none; }
+.filter-summary { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 10px; cursor: pointer; }
+.filter-summary .tag { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 12px;
+  background: rgba(108, 99, 255, .18); border: 1px solid var(--accent); color: #c9c5ff; }
+.filter-summary .tag.dim { background: none; border-color: var(--border); color: var(--text2); font-weight: 500; }
+.filter-body { padding-bottom: calc(var(--safe-bottom) + 90px); }
+.filter-body .filters { flex-wrap: wrap; overflow: visible; padding: 6px 0 10px; }
+.filter-body .profile-group h3 { color: #81d4fa; }
+.filter-reset { background: none; border: none; color: var(--accent2); font-size: 15px; font-weight: 600;
+  font-family: inherit; cursor: pointer; padding: 4px; }
+.filter-done { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(var(--safe-bottom) + 12px);
+  background: var(--surface); border-top: 1px solid var(--border); }
+.filter-done button { width: 100%; padding: 13px; border-radius: 10px; border: none; background: var(--accent);
+  color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; cursor: pointer; }
+
 /* ---------- Stats bar ---------- */
 .stats-bar {
   display: flex;
@@ -587,9 +609,9 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
   background: var(--surface); color: var(--text2); font-size: 14px; font-weight: 700;
 }
 .view-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-body.board-view #dealFilters, body.board-view #cityFilters, body.board-view #qualFilters,
+body.board-view #filterSummary, body.board-view #filterBtn,
 body.board-view #statsBar, body.board-view #listingsContainer, body.board-view #pullIndicator,
-body.board-view #sortSelect, body.board-view #favFilterBtn { display: none !important; }
+body.board-view #favFilterBtn { display: none !important; }
 body:not(.board-view) #offersBoard { display: none; }
 /* The Offers view: each category's best homes and its suggested offers, by value score */
 #offersBoard { padding: 0 12px 24px; }
@@ -810,17 +832,10 @@ body:not(.board-view) #offersBoard { display: none; }
     <div class="header-top">
       <h1>Durham Listings</h1>
       <div class="header-actions">
-        <select class="sort-select" id="sortSelect" onchange="changeSort()">
-          <option value="date">Newest</option>
-          <option value="changes">Changes first</option>
-          <option value="sold">Sold</option>
-          <option value="offers">Offers</option>
-          <option value="price">Price: Low</option>
-          <option value="price_desc">Price: High</option>
-          <option value="monthly">Monthly cost</option>
-          <option value="value" class="no-viewer">Value score</option>
-          <option value="city">City</option>
-        </select>
+        <button class="filter-btn" id="filterBtn" onclick="openFilters()" title="Filter and sort">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+          Filter<span class="filter-count" id="filterCount"></span>
+        </button>
         <button class="icon-btn" id="favFilterBtn" onclick="toggleFavFilter()" title="Favorites only">&#9733;</button>
         <button class="icon-btn" onclick="refreshListings()" title="Refresh">&#x21bb;</button>
         <button class="icon-btn" id="connMenuBtn" onclick="toggleConnMenu(event)" title="Menu">&#8942;</button>
@@ -830,9 +845,7 @@ body:not(.board-view) #offersBoard { display: none; }
       <button id="viewListings" class="active" onclick="showView('listings')">Listings</button>
       <button id="viewOffers" onclick="showView('offers')">Offers</button>
     </div>
-    <div class="filters" id="dealFilters" style="display:none"></div>
-    <div class="filters" id="cityFilters"></div>
-    <div class="filters secondary" id="qualFilters"></div>
+    <div class="filter-summary" id="filterSummary" onclick="openFilters()"></div>
   </div>
 
   <div id="jobBar"></div>
@@ -851,6 +864,22 @@ body:not(.board-view) #offersBoard { display: none; }
     <div class="detail-title" id="menuTitle">Menu</div>
   </div>
   <div class="profile-body" id="menuBody"></div>
+</div>
+
+<!-- Filter and sort: every setting for the list in one page; what's set shows under the title -->
+<div class="detail-overlay" id="filterOverlay">
+  <div class="detail-header">
+    <button class="back-btn" onclick="history.back()">&#8592;</button>
+    <div class="detail-title">Filter &amp; sort</div>
+    <button class="filter-reset" onclick="resetFilters()">Reset</button>
+  </div>
+  <div class="profile-body filter-body">
+    <div class="profile-group" id="dealGroup"><h3>Looking at</h3><div class="filters" id="dealFilters"></div></div>
+    <div class="profile-group"><h3>Sort by</h3><div class="filters" id="sortFilters"></div></div>
+    <div class="profile-group"><h3>City</h3><div class="filters" id="cityFilters"></div></div>
+    <div class="profile-group" id="qualGroup"><h3>Budget and fit</h3><div class="filters" id="qualFilters"></div></div>
+  </div>
+  <div class="filter-done"><button id="filterDoneBtn" onclick="history.back()">Show listings</button></div>
 </div>
 
 <!-- Buyer profile: finances and needs (Peers see them, Admins change them) -->
@@ -1150,7 +1179,7 @@ function openHelp() {
          <div class="mini-btns"><button class="mini-btn" onclick="AndroidApp.editUser()">${me.email ? 'Change my name or email' : 'Add my name and email'}</button></div>` : ''));
   html += section('Getting around',
     `<ul><li>Tap a listing for its photos, details and tabs: Budget, Value, Offer, Comments and more.</li>
-     <li>The chips under the title filter by city and by what fits the budget; the box at the top (Newest) sorts.</li>
+     <li><b>Filter</b> at the top opens every setting for the list: buying or renting, sorting, the city and what fits the budget. What's set shows under the title.</li>
      <li>&#8942; at the top is the menu: tasks for the computer, the buyer profile, sharing, computers, this help and the connection.</li>
      <li>&#9733; keeps a listing in your favourites; the &#9733; at the top shows only those.</li>
      <li>Pull down to refresh. The listings update as the computer rechecks them.</li></ul>`);
@@ -1517,7 +1546,7 @@ function setListings(all, buyerInfo, checkedAt) {
 function renderDealChips() {
   const el = $('dealFilters');
   const both = buyer.renting && buyer.buying !== false;
-  el.style.display = both ? '' : 'none';
+  $('dealGroup').style.display = both ? '' : 'none';
   if (!both) { el.innerHTML = ''; return; }
   const n = deal => allListings.filter(l => dealOf(l) === deal).length;
   el.innerHTML = [['sale', 'Buying'], ['rent', 'Renting']].map(([deal, label]) =>
@@ -1528,7 +1557,47 @@ function renderAll() {
   renderDealChips();
   renderStats();
   renderChips();
+  renderSortChips();
+  renderFilterSummary();
   renderListings();
+}
+
+// [key, label, hidden from viewers]
+const SORT_OPTIONS = [['date', 'Newest'], ['changes', 'Changes first'], ['sold', 'Sold'], ['offers', 'Offers'],
+  ['price', 'Price: Low'], ['price_desc', 'Price: High'], ['monthly', 'Monthly cost'],
+  ['value', 'Value score', true], ['city', 'City']];
+const sortLabel = key => (SORT_OPTIONS.find(o => o[0] === key) || SORT_OPTIONS[0])[1];
+
+function renderSortChips() {
+  $('sortFilters').innerHTML = SORT_OPTIONS.map(([key, label, viewerHidden]) =>
+    `<div class="chip${currentFilter.sort === key ? ' active' : ''}${viewerHidden ? ' no-viewer' : ''}" onclick="changeSort('${key}')">${label}</div>`).join('');
+}
+
+// Under the title: only what the list is filtered and sorted by (the Filter page changes it)
+function renderFilterSummary() {
+  const both = buyer.renting && buyer.buying !== false;
+  const QUAL_LABELS = { yes: 'Qualifies', no: "Doesn't qualify", pos: 'Power of sale', below: 'Below your needs' };
+  const set = [currentFilter.city, QUAL_LABELS[currentFilter.qual], currentFilter.favOnly && '\u2605 Favourites'].filter(Boolean);
+  const tags = [...(both ? [activeDeal() === 'rent' ? 'Renting' : 'Buying'] : []), ...set].map(t => `<span class="tag">${escHtml(t)}</span>`);
+  if (!set.length) tags.push(`<span class="tag dim">${both ? 'All cities' : 'All listings'}</span>`);
+  if (currentFilter.sort !== 'date') tags.push(`<span class="tag dim">Sorted: ${escHtml(sortLabel(currentFilter.sort))}</span>`);
+  $('filterSummary').innerHTML = tags.join('');
+  const n = [currentFilter.city, currentFilter.qual, currentFilter.sort !== 'date'].filter(Boolean).length;
+  $('filterCount').textContent = n || '';
+  $('filterBtn').classList.toggle('on', n > 0);
+  const shown = visibleListings().length;
+  $('filterDoneBtn').textContent = `Show ${shown} listing${shown === 1 ? '' : 's'}`;
+}
+
+function openFilters() {
+  const overlay = $('filterOverlay');
+  if (!overlay.classList.contains('open')) history.pushState({ filters: true }, '');
+  overlay.classList.add('open');
+}
+
+function resetFilters() {
+  Object.assign(currentFilter, { city: null, qual: null, sort: 'date' });
+  applyFilters();
 }
 
 function renderStats() {
@@ -1589,7 +1658,7 @@ function renderChips() {
   if (listings.some(QUAL_TESTS.pos)) chips.push(qualChip('pos', `Power of sale (${n('pos')})`));
   if (listings.some(QUAL_TESTS.below)) chips.push(qualChip('below', `Below your needs (${n('below')})`));
   $('qualFilters').innerHTML = chips.length > 1 ? chips.join('') : '';
-  $('qualFilters').style.display = chips.length > 1 ? '' : 'none';
+  $('qualGroup').style.display = chips.length > 1 ? '' : 'none';
 }
 
 const isSold = l => l.status === 'SOLD' || l.status === 'SOLD_CONDITIONAL';
@@ -1720,8 +1789,8 @@ function toggleFavFilter() {
   applyFilters();
 }
 
-function changeSort() {
-  currentFilter.sort = $('sortSelect').value;
+function changeSort(key) {
+  currentFilter.sort = key;
   applyFilters();
 }
 
@@ -1788,6 +1857,7 @@ function hideDetail() {
 }
 
 window.addEventListener('popstate', () => {
+  if ($('filterOverlay').classList.contains('open')) { $('filterOverlay').classList.remove('open'); return; }
   if ($('helpOverlay').classList.contains('open')) { $('helpOverlay').classList.remove('open'); return; }
   if ($('shareOverlay').classList.contains('open')) { $('shareOverlay').classList.remove('open'); return; }
   if ($('profileOverlay').classList.contains('open')) { $('profileOverlay').classList.remove('open'); return; }
