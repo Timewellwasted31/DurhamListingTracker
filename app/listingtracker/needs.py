@@ -30,7 +30,15 @@ def shortfalls(snap, profile) -> list[str]:
         out.append(f"{have}, under your {profile.min_beds} bed{'s' if profile.min_beds != 1 else ''}")
     if profile.min_baths and snap.baths is not None and 0 < snap.baths < profile.min_baths:
         out.append(f"{snap.baths} bath{'s' if snap.baths != 1 else ''}, under your {profile.min_baths}")
+    if is_room(getattr(snap, "portion", None)):  # its beds and baths are the whole home's, shared
+        out.append("A room in a shared home, not a place of your own")
     return out
+
+
+def is_room(portion) -> bool:
+    """A rental of one room in a home shared with others (its listing gives the whole home's
+    bedrooms and bathrooms, so they can't be held to the needs)."""
+    return bool(portion) and "room" in str(portion).lower()
 
 
 def meets(snap, profile) -> bool:

@@ -25,7 +25,9 @@ logger = logging.getLogger(__name__)
 #      homes shown on a listing's page removed
 #   7: condos.ca read from the listing's own data: list date (days on market), balcony, exposure,
 #      locker, parking, possession, ensuite laundry, building age
-PAGE_DATA_VERSION = 8
+#   8: rentals' rent and terms from their own page
+#   9: a room in a shared home read from a condos.ca rental's ad
+PAGE_DATA_VERSION = 9
 STATE_KEY = "page_data_version"
 # Sites whose status reading improved, so a listing's latest status is re-read from its saved page
 # (only these: an older page from another site can read differently for other reasons)

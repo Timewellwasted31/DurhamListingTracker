@@ -201,12 +201,15 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 .filter-summary .tag { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 12px;
   background: rgba(108, 99, 255, .18); border: 1px solid var(--accent); color: #c9c5ff; }
 .filter-summary .tag.dim { background: none; border-color: var(--border); color: var(--text2); font-weight: 500; }
-.filter-body { padding-bottom: calc(var(--safe-bottom) + 90px); }
+#filterOverlay { display: flex; flex-direction: column; overflow: hidden; }
+#filterOverlay .detail-header { flex-shrink: 0; }
+/* The options scroll between the header and the button, so the button never covers the last ones */
+.filter-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 24px !important; }
 .filter-body .filters { flex-wrap: wrap; overflow: visible; padding: 6px 0 10px; }
 .filter-body .profile-group h3 { color: #81d4fa; }
 .filter-reset { background: none; border: none; color: var(--accent2); font-size: 15px; font-weight: 600;
   font-family: inherit; cursor: pointer; padding: 4px; }
-.filter-done { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px calc(var(--safe-bottom) + 12px);
+.filter-done { flex-shrink: 0; padding: 12px 16px calc(var(--safe-bottom) + 12px);
   background: var(--surface); border-top: 1px solid var(--border); }
 .filter-done button { width: 100%; padding: 13px; border-radius: 10px; border: none; background: var(--accent);
   color: #fff; font-size: 16px; font-weight: 700; font-family: inherit; cursor: pointer; }
@@ -935,7 +938,8 @@ let buyer = {};    // the desktop's active buyer profile, for the qualification 
 let changesAt = null;  // when the last check that found the listings' changes finished
 // qual: null (all), 'yes' (qualifies), 'no' (doesn't), 'pos' (power of sale), 'below' (under the
 // profile's size, bedrooms or bathrooms: these are left out of every other view)
-const currentFilter = { city: null, qual: null, favOnly: false, sort: 'date' };
+// cities: the cities picked ([] for all of them)
+const currentFilter = { cities: [], qual: null, favOnly: false, sort: 'date' };
 let currentDetailId = null;
 let currentGalleryIndex = 0;
 let detailData = null;
@@ -1526,7 +1530,7 @@ function activeDeal() {
 }
 function filterDeal(deal) {
   currentFilter.deal = deal;
-  currentFilter.city = null;
+  currentFilter.cities = [];
   listings = allListings.filter(l => dealOf(l) === activeDeal());
   applyFilters();
 }
@@ -1537,7 +1541,7 @@ function setListings(all, buyerInfo, checkedAt) {
   listings = all.filter(l => dealOf(l) === activeDeal());
   changesAt = checkedAt || null;
   // A filter left pointing at a city or group that no longer has listings would show nothing
-  if (currentFilter.city && !listings.some(l => (l.city || 'Unknown') === currentFilter.city)) currentFilter.city = null;
+  currentFilter.cities = currentFilter.cities.filter(city => listings.some(l => cityOf(l) === city));
   if (!buyer.can_qualify && (currentFilter.qual === 'yes' || currentFilter.qual === 'no')) currentFilter.qual = null;
   if (currentFilter.qual === 'below' && !listings.some(QUAL_TESTS.below)) currentFilter.qual = null;
   renderAll();
@@ -1577,12 +1581,12 @@ function renderSortChips() {
 function renderFilterSummary() {
   const both = buyer.renting && buyer.buying !== false;
   const QUAL_LABELS = { yes: 'Qualifies', no: "Doesn't qualify", pos: 'Power of sale', below: 'Below your needs' };
-  const set = [currentFilter.city, QUAL_LABELS[currentFilter.qual], currentFilter.favOnly && '\u2605 Favourites'].filter(Boolean);
+  const set = [...currentFilter.cities, QUAL_LABELS[currentFilter.qual], currentFilter.favOnly && '\u2605 Favourites'].filter(Boolean);
   const tags = [...(both ? [activeDeal() === 'rent' ? 'Renting' : 'Buying'] : []), ...set].map(t => `<span class="tag">${escHtml(t)}</span>`);
   if (!set.length) tags.push(`<span class="tag dim">${both ? 'All cities' : 'All listings'}</span>`);
   if (currentFilter.sort !== 'date') tags.push(`<span class="tag dim">Sorted: ${escHtml(sortLabel(currentFilter.sort))}</span>`);
   $('filterSummary').innerHTML = tags.join('');
-  const n = [currentFilter.city, currentFilter.qual, currentFilter.sort !== 'date'].filter(Boolean).length;
+  const n = [currentFilter.cities.length, currentFilter.qual, currentFilter.sort !== 'date'].filter(Boolean).length;
   $('filterCount').textContent = n || '';
   $('filterBtn').classList.toggle('on', n > 0);
   const shown = visibleListings().length;
@@ -1596,7 +1600,7 @@ function openFilters() {
 }
 
 function resetFilters() {
-  Object.assign(currentFilter, { city: null, qual: null, sort: 'date' });
+  Object.assign(currentFilter, { cities: [], qual: null, sort: 'date' });
   applyFilters();
 }
 
@@ -1629,7 +1633,7 @@ const QUAL_TESTS = {
 };
 const cityOf = l => l.city || 'Unknown';
 const passesFav = l => !currentFilter.favOnly || l.favorited;
-const passesCity = l => !currentFilter.city || cityOf(l) === currentFilter.city;
+const passesCity = l => !currentFilter.cities.length || currentFilter.cities.includes(cityOf(l));
 // A home under the profile's needs shows only under "Below your needs", unless it's a favourite
 const meetsNeeds = l => !l.below_needs || l.favorited;
 const passesQualKey = (l, key) => key === 'below' ? QUAL_TESTS.below(l) : meetsNeeds(l) && (!key || QUAL_TESTS[key](l));
@@ -1639,9 +1643,10 @@ const passesQual = l => passesQualKey(l, currentFilter.qual);
 function renderChips() {
   const counts = {};
   for (const l of listings.filter(l => passesFav(l) && passesQual(l))) counts[cityOf(l)] = (counts[cityOf(l)] || 0) + 1;
-  if (currentFilter.city && !counts[currentFilter.city]) counts[currentFilter.city] = 0;  // keep it tappable
+  for (const city of currentFilter.cities) counts[city] = counts[city] || 0;  // keep them tappable
+  const picked = city => city ? currentFilter.cities.includes(city) : !currentFilter.cities.length;
   const cityChip = (city, label) =>
-    `<div class="chip${city === currentFilter.city ? ' active' : ''}" data-city="${escHtml(city || '')}" onclick="filterCity(this)">${label}</div>`;
+    `<div class="chip${picked(city) ? ' active' : ''}" data-city="${escHtml(city || '')}" onclick="filterCity(this)">${label}</div>`;
   $('cityFilters').innerHTML = cityChip(null, 'All cities') + Object.entries(counts)
     .sort((a, b) => b[1] - a[1])
     .map(([city, n]) => cityChip(city, `${escHtml(city)} (${n})`))
@@ -1773,8 +1778,14 @@ function applyFilters() {
   window.scrollTo(0, 0);
 }
 
+// Each city chip adds or takes away its city; "All cities", or every city picked, shows them all
 function filterCity(el) {
-  currentFilter.city = el.dataset.city || null;
+  const city = el.dataset.city;
+  const cities = currentFilter.cities;
+  if (!city) currentFilter.cities = [];
+  else currentFilter.cities = cities.includes(city) ? cities.filter(c => c !== city) : [...cities, city];
+  const all = new Set(listings.map(cityOf));
+  if (currentFilter.cities.length >= all.size) currentFilter.cities = [];
   applyFilters();
 }
 

@@ -38,3 +38,25 @@ def test_the_needs_in_a_few_words():
     assert summary(profile(sqft=500, beds=1, baths=1)) == "500+ sqft, 1+ bed, 1+ bath"
     assert summary(profile(sqft=0, beds=2, baths=0)) == "2+ beds"
     assert summary(None) is None
+
+
+def test_a_room_in_a_shared_home_falls_short_whatever_its_beds_and_baths():
+    # its listing gives the whole home's bedrooms and bathrooms, which the tenant shares
+    room = home(sqft_max=1199, beds=1, baths=1, portion="Room in a shared home")
+    assert shortfalls(room, profile()) == ["A room in a shared home, not a place of your own"]
+    assert meets(home(sqft_max=1199, beds=1, baths=1, portion="Entire Property"), profile())
+
+
+def test_condos_ca_reads_a_room_for_rent_from_its_ad_or_its_name():
+    from listingtracker.adapters.condos import CondosAdapter
+    terms = CondosAdapter._rental_terms
+    ads = ["Each Room Is Rented Separately. One (1) Room Available.", "Rental For 1Bedroom Only W/Ensuite",
+           "* Shared Accommodation * Discover this townhome", "This Lease Is For Bedroom 'A'",
+           "Share Open-Concept Kitchen & Living Rm"]
+    for ad in ads:
+        assert terms({"ad_text": ad}, None)["portion"] == "Room in a shared home", ad
+    assert terms({"ad_text": "", "title": "93 (Rm 1) - 1760 Simcoe Street N"}, None)["portion"] == "Room in a shared home"
+    whole = ["Both bedrooms are generous, and two full baths work well for roommates or a family.",
+             "Large rooms are available for your furniture.", "2 bedroom condo, shared laundry in building"]
+    for ad in whole:
+        assert "portion" not in terms({"ad_text": ad, "title": "1800 Simcoe Street N"}, None), ad

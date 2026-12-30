@@ -11,6 +11,18 @@ from listingtracker.models import Status
 
 logger = logging.getLogger(__name__)
 
+# An ad for one room in a shared home: "Each Room Is Rented Separately", "One (1) Room Available"
+ROOM_FOR_RENT = re.compile(
+    r"\brooms? (?:is |are )?(?:rented|leased) (?:out )?(?:separately|individually)"
+    r"|\broom (?:for|to) (?:rent|lease)\b|\b(?:one|1|\w+ \(\d\)) rooms? (?:is |are )?available"
+    r"|\bshared (?:kitchen|living|accommodations?|house|home|washroom|bathroom)\b"
+    r"|\brooms? in (?:a |the )?(?:shared |student )?(?:house|home|townhouse)\b"
+    r"|\brental for (?:1|one) ?bedroom only\b|\blease is for (?:the )?bedroom\b|\bonly the (?:\w+ )?bedroom\b"
+    r"|\b(?:prime|primary|master|private) bedroom (?:is )?(?:for (?:lease|rent)|available)\b"
+    r"|\bshare (?:an |the )?(?:open-concept |modern )?kitchen\b", re.I)
+# Or a unit named for its room: "Room A - 33 Lurcook St", "93 (Rm 1) - 1760 Simcoe Street N"
+ROOM_IN_TITLE = re.compile(r"\b(?:room|rm)\b", re.I)
+
 
 class CondosAdapter(SiteAdapter):
     site_name = "condos.ca"
@@ -200,6 +212,9 @@ class CondosAdapter(SiteAdapter):
                   and n.strip().lower() != "none"]
         if names or any(k in rec for k in ("hydro_inc", "water_inc")):
             out["fee_includes"] = ", ".join(names) or "None"
+        # condos.ca has no field for it: the ad or the unit's name says so
+        if ROOM_FOR_RENT.search(str(rec.get("ad_text") or "")) or ROOM_IN_TITLE.search(str(rec.get("title") or "")):
+            out["portion"] = "Room in a shared home"
         return out
 
     @staticmethod
