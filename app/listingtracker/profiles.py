@@ -67,6 +67,21 @@ class BuyerProfile:
     monthly_allin_ceiling: float = 2_100
     monthly_allin_target: float = 0  # 0 = not set; goal to optimize DP toward
 
+    # --- What the buyer looks for: homes to buy, homes to rent, or both ---
+    pursue_buying: bool = True
+    pursue_renting: bool = False
+    # Buying against renting on the Offers tab (rentvsbuy): over how many years, and what's assumed
+    compare_years: int = 5
+    # Home value growth and rent increases follow the trends found online (markettrends); off,
+    # the figures below
+    trends_online: bool = True
+    home_growth_pct: float = 3.0  # the home's value, a year
+    invest_return_pct: float = 4.0  # savings, a year
+    rent_growth_pct: float = 2.5  # rent, a year
+    fee_growth_pct: float = 4.0  # condo fees, a year
+    cost_growth_pct: float = 2.5  # taxes, insurance and utilities, a year
+    selling_cost_pct: float = 5.0  # of the sale price
+
     # --- Budget (condo / apartment) ---
     max_maintenance_fee: float = 0  # 0 = no limit
     condo_max_price_per_sqft: float = 0
@@ -151,6 +166,16 @@ class BuyerProfile:
 
     def buffered_monthly_ceiling(self) -> float:
         return self.monthly_allin_ceiling * (1 + self.monthly_buffer_pct / 100)
+
+    def rent_limit(self, buffered: bool = False) -> Optional[float]:
+        """The most rent a month: the most a month all-in (with its buffer, when asked) less the
+        tenant's utilities and insurance at the profile's estimates. None without a monthly most;
+        a rental is still held to its own all-in cost (homefigures)."""
+        from listingtracker.rentals import TENANT_INSURANCE
+        ceiling = self.buffered_monthly_ceiling() if buffered else self.monthly_allin_ceiling
+        if not ceiling:
+            return None
+        return max(0.0, ceiling - self.lender_heat_estimate - self.hydro_estimate - TENANT_INSURANCE)
 
     def buffered_fee_reject(self) -> float:
         return self.fee_per_sqft_reject * (1 + self.fee_buffer_pct / 100)
@@ -275,6 +300,17 @@ def delete_profile(name: str) -> bool:
         logger.info("Deleted profile: %s", name)
         return True
     return False
+
+
+def active_profile() -> Optional[BuyerProfile]:
+    name = get_active_profile_name()
+    return load_profile(name) if name else None
+
+
+def rentals_wanted() -> bool:
+    """Whether the active profile looks at homes for rent: rentals found are then kept."""
+    profile = active_profile()
+    return bool(profile and profile.pursue_renting)
 
 
 def get_active_profile_name() -> str:

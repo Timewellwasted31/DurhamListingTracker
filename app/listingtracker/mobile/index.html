@@ -223,7 +223,7 @@ body:not([data-role="peer"]) .peer-only { display: none !important; }
 }
 .listing-card:active { transform: scale(0.98); }
 .listing-card { position: relative; }
-/* How many suggested offers, in the card's top-left corner; tapping it opens the Offer tab */
+/* How many suggested offers, in the card's top-left corner; tapping it opens the Budget tab, where they are */
 .offer-count {
   position: absolute; top: 8px; left: 8px; z-index: 1;
   min-width: 34px; padding: 3px 8px; border-radius: 8px;
@@ -578,6 +578,53 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
   border: none; border-radius: 8px; font-size: 14px; cursor: pointer;
 }
 
+/* Listings / Offers: the two views of the main screen */
+.view-tabs { display: flex; gap: 6px; padding: 0 16px 8px; }
+.view-tabs button {
+  flex: 1; padding: 7px 0; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text2); font-size: 14px; font-weight: 700;
+}
+.view-tabs button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+body.board-view #dealFilters, body.board-view #cityFilters, body.board-view #qualFilters,
+body.board-view #statsBar, body.board-view #listingsContainer, body.board-view #pullIndicator,
+body.board-view #sortSelect, body.board-view #favFilterBtn { display: none !important; }
+body:not(.board-view) #offersBoard { display: none; }
+/* The Offers view: each category's best homes and its suggested offers, by value score */
+#offersBoard { padding: 0 12px 24px; }
+.board-cat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 4px 10px 10px; margin: 12px 0; }
+.board-cat h2 { font-size: 18px; margin: 8px 2px 2px; color: #81d4fa; }
+.board-cat .section-title { color: #81d4fa; }
+.board-row {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; padding: 10px; margin: 6px 0;
+  background: var(--surface2); border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+}
+.board-row .rank { width: 22px; height: 22px; line-height: 22px; border-radius: 50%; flex: none; text-align: center;
+  font-size: 12px; font-weight: 800; color: #fff; background: var(--accent); }
+.board-row .thumb { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; background: var(--surface2);
+  flex: none; display: flex; align-items: center; justify-content: center; font-size: 24px; }
+.board-row .main { flex: 1; min-width: 0; }
+.board-row .addr { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-row .sub { font-size: 12px; color: var(--text2); margin-top: 2px; }
+.board-row .sub b { color: var(--text); }
+.board-row .side { text-align: right; flex: none; }
+.board-row .val { font-size: 20px; font-weight: 800; line-height: 1; }
+.board-row .val small { display: block; font-size: 10px; font-weight: 600; color: var(--text2); }
+.board-row .price { font-size: 12px; color: var(--text2); margin-top: 4px; }
+.board-note { font-size: 13px; color: var(--text2); padding: 6px 4px; }
+.board-row .vs { flex: 1 1 100%; font-size: 12px; margin-top: 0; padding: 6px 8px; border-radius: 8px; background: var(--bg);
+  border: 1px solid var(--border); color: var(--text2); }
+.board-row .vs .vs-title { color: #81d4fa; font-weight: 700; }
+.board-row .vs .vs-one { margin-top: 4px; } .board-row .vs .dim { opacity: .8; }
+.board-row .vs .more { color: var(--orange); font-weight: 700; } .board-row .vs .less { color: var(--green); font-weight: 700; }
+.board-row .issues { color: var(--red); font-weight: 600; }
+.board-trends { font-size: 12px; color: var(--text2); margin: 6px 0; padding: 8px 10px; border-radius: 10px;
+  background: var(--bg); border: 1px solid var(--border); }
+.board-trends > div:first-child b { color: #81d4fa; }
+.board-trends b { color: var(--text); } .board-trends .up { color: var(--green); } .board-trends .down { color: var(--red); }
+.board-vs-head { font-size: 13px; color: var(--text2); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+
 /* Sort dropdown */
 .sort-select {
   background: var(--surface2);
@@ -777,6 +824,11 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
         <button class="icon-btn" id="connMenuBtn" onclick="toggleConnMenu(event)" title="Menu">&#8942;</button>
       </div>
     </div>
+    <div class="view-tabs no-viewer" id="viewTabs">
+      <button id="viewListings" class="active" onclick="showView('listings')">Listings</button>
+      <button id="viewOffers" onclick="showView('offers')">Offers</button>
+    </div>
+    <div class="filters" id="dealFilters" style="display:none"></div>
     <div class="filters" id="cityFilters"></div>
     <div class="filters secondary" id="qualFilters"></div>
   </div>
@@ -787,6 +839,7 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
   <div class="listings" id="listingsContainer">
     <div class="loading"><div class="spinner"></div> Loading listings...</div>
   </div>
+  <div id="offersBoard"></div>
 </div>
 
 <!-- The menu: everything that isn't sorting or filtering the listings, a page per area -->
@@ -844,7 +897,9 @@ const STATUS_LABELS = { FOR_SALE: 'For Sale', SOLD: 'Sold', SOLD_CONDITIONAL: 'S
 
 let serverUrl = '';
 let apiKey = '';
-let listings = [];  // every active listing, as the server sent it; filtering and sorting happen here
+let allListings = [];  // every active listing, as the server sent it: homes to buy and to rent
+let listings = [];  // those of the kind shown (buying or renting); filtering and sorting happen here
+let currentView = 'listings';  // or 'offers': the Offers view
 let buyer = {};    // the desktop's active buyer profile, for the qualification filter
 let changesAt = null;  // when the last check that found the listings' changes finished
 // qual: null (all), 'yes' (qualifies), 'no' (doesn't), 'pos' (power of sale), 'below' (under the
@@ -1328,11 +1383,127 @@ async function loadListings(quiet) {
 function refreshListings() {
   loadListings(true);
   pollJobs();
+  if (currentView === 'offers') loadBoard();
+}
+
+// ------ The Offers view: every suggested offer, for buying and renting, ranked by the value
+// score at the offered price; with both looked at, each offer to buy set against renting ------
+function showView(view) {
+  currentView = view;
+  document.body.classList.toggle('board-view', view === 'offers');
+  $('viewListings').classList.toggle('active', view === 'listings');
+  $('viewOffers').classList.toggle('active', view === 'offers');
+  window.scrollTo(0, 0);
+  if (view === 'offers') loadBoard();
+}
+
+async function loadBoard() {
+  const el = $('offersBoard');
+  if (!el.innerHTML) el.innerHTML = '<div class="loading"><div class="spinner"></div> Loading offers...</div>';
+  try {
+    renderBoard(await apiFetch('/api/offers-board'));
+  } catch(e) {
+    el.innerHTML = errorState(e.status === 403 ? 'This phone can\'t see offers' : 'Couldn\'t load the offers', 'loadBoard()');
+  }
+}
+
+const placeOf = h => (h.unit ? '#' + escHtml(h.unit) + ' ' : '') + escHtml(h.address || '');
+
+function boardRow(h, i) {
+  const rent = h.deal === 'rent', o = h.offer;
+  const thumb = h.image_url ? `<img class="thumb" src="${escHtml(h.image_url)}" alt="" loading="lazy">` : '<div class="thumb">&#x1F3E0;</div>';
+  const facts = [h.beds != null && h.beds + ' bd', h.baths && h.baths + ' ba', h.sqft && h.sqft.toLocaleString() + ' sqft', h.city]
+    .filter(Boolean).map(escHtml).join(' &middot; ');
+  const st = statusInfo(h.status, h.deal);
+  const status = h.status !== 'FOR_SALE' ? ` &middot; <b>${escHtml(st.label)}</b>` : '';
+  const offerLine = o ? `<div class="sub">${o.official ? 'Suggested offer' : 'Suggestion'} by ${escHtml(o.author)}: <b>${formatPrice(o.price)}${rent ? '/mo' : ''}</b>`
+    + ` (${o.vs_asking > 0 ? '+' : o.vs_asking < 0 ? '&minus;' : ''}${Math.abs(o.vs_asking)}% vs ${rent ? 'rent' : 'asking'})</div>` : '';
+  const qual = h.qualifies === true ? ' &middot; &#10003; qualifies' : h.qualifies === false ? ' &middot; doesn\'t qualify' : '';
+  const v = h.value;
+  const outcome = a => !a ? '<b>even</b>' : `<span class="${a > 0 ? 'less' : 'more'}">${formatPrice(Math.abs(a))} ${a > 0 ? 'better' : 'worse'} off</span>`;
+  const one = v => {
+    const ov = v.over, r = v.rental;
+    const cases = [ov.best && `best case: ${outcome(ov.best.advantage)}`, ov.worst && `worst case: ${outcome(ov.worst.advantage)}`].filter(Boolean);
+    return `<div class="vs-one">&bull; <b>${placeOf(r)}</b> (${formatPrice(r.rent)}/mo): buying leaves you ${outcome(ov.advantage)}`
+      + ` (about ${formatPrice(Math.abs(ov.per_month))}/mo)${cases.length ? '<br>' + cases.join(' &middot; ') : ''}`
+      + `<br><span class="dim">renting: ${formatPrice(ov.rent.paid)} in rent and costs, savings grow to ${formatPrice(ov.rent.savings)}</span></div>`;
+  };
+  const vsAll = h.vs_rentals || [];
+  const b = vsAll.length && vsAll[0].over.buy;
+  const vsLine = vsAll.length ? `<div class="vs"><div class="vs-title">Against renting, over ${vsAll[0].over.years} years</div>${vsAll.map(one).join('')}`
+    + `<div class="vs-one dim">Buying: ${formatPrice(b.upfront)} up front and ${formatPrice(b.paid)} in payments and costs; sold for ${formatPrice(b.sale)},`
+    + ` ${formatPrice(b.equity)} comes back after ${formatPrice(b.selling_costs)} selling costs and ${formatPrice(b.mortgage_left)} still owed.</div></div>` : '';
+  return `<div class="board-row" onclick="${o ? 'openOffers' : 'openDetail'}(${h.id})">
+    <div class="rank">${i + 1}</div>${thumb}
+    <div class="main">
+      <div class="addr">${placeOf(h)}</div>
+      <div class="sub">${facts}${status}</div>
+      ${offerLine}
+      ${h.issues ? `<div class="sub issues">Doesn't fit: ${h.issues.map(escHtml).join(' &middot; ')}</div>` : ''}
+      <div class="sub">${o ? 'At this offer: ' : ''}${h.monthly ? formatPrice(h.monthly) + '/mo all-in' : ''}${qual}</div>
+    </div>
+    <div class="side">
+      <div class="val ${v != null ? grade(v) + '-fg' : ''}">${v != null ? v : '&mdash;'}<small>value</small></div>
+      <div class="price">${formatPrice(h.price)}${rent ? '/mo' : ''}</div>
+    </div>
+    ${vsLine}
+  </div>`;
+}
+
+// Which way home prices and rents have been going, and the best and worst cases for buying
+function marketHtml(m) {
+  if (!m || !m.trends || !m.trends.length) return '';
+  const rate = v => v == null ? '' : `<span class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : v < 0 ? '&minus;' : ''}${Math.abs(v)}%</span>`;
+  const line = t => `<div>&bull; <b>${escHtml(t.label)}</b>: ` + [
+    t.last_year != null && `${rate(t.last_year)} last year`,
+    t.three_years != null && `${rate(t.three_years)} a year over 3 years`,
+    t.long != null && `${rate(t.long)} a year since ${escHtml(t.since || '')}`,
+  ].filter(Boolean).join(', ') + ` <span>(${escHtml(t.source)})</span></div>`;
+  const c = m.cases;
+  const cases = c ? `<div style="margin-top:6px"><b>Best case for buying</b>: homes ${rate(c.best.home_growth)} and rent ${rate(c.best.rent_growth)} a year.`
+    + ` <b>Worst case</b>: homes ${rate(c.worst.home_growth)} and rent ${rate(c.worst.rent_growth)} a year: the highest and lowest of these trends.</div>` : '';
+  return `<div class="board-trends"><div style="margin-bottom:4px"><b>Which way prices are going</b></div>${m.trends.map(line).join('')}${cases}</div>`;
+}
+
+function renderBoard(b) {
+  const cats = (b && b.categories) || [];
+  if (!cats.length) { $('offersBoard').innerHTML = '<div class="board-note">Nothing to show yet.</div>'; return; }
+  $('offersBoard').innerHTML = cats.map(c => {
+    const rent = c.deal === 'rent';
+    // The rentals every offer to buy is set against (the same ones for all)
+    const vs = (c.offers.find(h => h.vs_rentals && h.vs_rentals.length) || {}).vs_rentals;
+    const vsHead = vs ? `<div class="board-vs-head">Each offer is set against your top favourite rentals that fit your profile: `
+      + vs.map(v => `<b>${placeOf(v.rental)}</b> at ${formatPrice(v.rental.rent)} a month (${formatPrice(v.rental.monthly)} all-in)`).join('; ') + '.'
+      + ` Assumed ${escHtml(c.compared || '')}; change these in Buyer profile. Buying puts all your savings down after closing costs;`
+      + ' each month, whichever costs less invests the difference.</div>' : '';
+    const total = c.total || c.offers.length;
+    const shown = total > c.offers.length ? `Top ${c.offers.length} of ${total}` : rent ? 'Your' : 'All';
+    const offers = `<div class="section-title">${shown} ${rent ? 'favourite rentals, by value score at their rent (rentals take no offers)' : 'suggested offers, by value score at the offered price'}</div>`
+      + (c.requirements ? `<div class="board-note">Held to your profile: ${escHtml(c.requirements)}. Homes that fit come first.</div>` : '')
+      + (c.no_rental ? `<div class="board-vs-head">${escHtml(c.no_rental)}</div>` : '')
+      + marketHtml(c.market) + vsHead + (c.offers.length ? c.offers.map(boardRow).join('') : `<div class="board-note">${rent ? 'No favourite rentals yet: star a rental to add it.' : 'No suggested offers yet.'}</div>`);
+    return `<div class="board-cat"><h2>${escHtml(c.title)}</h2>${offers}</div>`;
+  }).join('');
+}
+
+// Homes to buy or to rent: what the profile looks for; with both, the chips under the title switch
+const dealOf = l => l.deal || 'sale';
+const isRent = l => dealOf(l) === 'rent';
+function activeDeal() {
+  if (buyer.buying === false) return 'rent';
+  return buyer.renting ? (currentFilter.deal || 'sale') : 'sale';
+}
+function filterDeal(deal) {
+  currentFilter.deal = deal;
+  currentFilter.city = null;
+  listings = allListings.filter(l => dealOf(l) === activeDeal());
+  applyFilters();
 }
 
 function setListings(all, buyerInfo, checkedAt) {
-  listings = all;
+  allListings = all;
   buyer = buyerInfo || {};
+  listings = all.filter(l => dealOf(l) === activeDeal());
   changesAt = checkedAt || null;
   // A filter left pointing at a city or group that no longer has listings would show nothing
   if (currentFilter.city && !listings.some(l => (l.city || 'Unknown') === currentFilter.city)) currentFilter.city = null;
@@ -1341,20 +1512,32 @@ function setListings(all, buyerInfo, checkedAt) {
   renderAll();
 }
 
+function renderDealChips() {
+  const el = $('dealFilters');
+  const both = buyer.renting && buyer.buying !== false;
+  el.style.display = both ? '' : 'none';
+  if (!both) { el.innerHTML = ''; return; }
+  const n = deal => allListings.filter(l => dealOf(l) === deal).length;
+  el.innerHTML = [['sale', 'Buying'], ['rent', 'Renting']].map(([deal, label]) =>
+    `<div class="chip${activeDeal() === deal ? ' active' : ''}" onclick="filterDeal('${deal}')">${label} (${n(deal)})</div>`).join('');
+}
+
 function renderAll() {
+  renderDealChips();
   renderStats();
   renderChips();
   renderListings();
 }
 
 function renderStats() {
-  const prices = visibleListings().map(l => l.price).filter(p => p > 10000);
+  const renting = activeDeal() === 'rent';  // a rental's price is its monthly rent
+  const prices = visibleListings().map(l => l.price).filter(p => p > (renting ? 0 : 10000));
   const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : 0;
-  const thousands = p => prices.length ? '$' + Math.round(p / 1000) + 'k' : '-';
+  const thousands = p => !prices.length ? '-' : renting ? formatPrice(p) : '$' + Math.round(p / 1000) + 'k';
   $('statsBar').innerHTML = [
     [visibleListings().length, 'Listings'],
     [`<span id="favCount">${countFavorites()}</span>`, 'Favorites'],
-    [thousands(avg), 'Avg Price'],
+    [thousands(avg), renting ? 'Avg Rent' : 'Avg Price'],
     [thousands(Math.min(...prices)), 'Lowest'],
   ].map(([value, label]) => `
       <div class="stat-card">
@@ -1472,7 +1655,7 @@ function renderListings() {
   }
 
   container.innerHTML = sortNote(shown) + shown.map(l => {
-    const st = statusInfo(l.status);
+    const st = statusInfo(l.status, dealOf(l));
     const meta = [l.beds && l.beds + ' bd', l.baths && l.baths + ' ba', l.sqft && l.sqft.toLocaleString() + ' sqft',
                   l.monthly && formatPrice(l.monthly) + '/mo',
                   currentFilter.sort === 'value' && l.value != null && 'Value ' + l.value]
@@ -1492,7 +1675,8 @@ function renderListings() {
           </div>
           <div class="card-meta">${meta || escHtml(l.city || l.site)}</div>
           <div class="card-price ${st.sold ? 'sold' : ''}">${l.sold
-            ? formatPrice(l.sold[1]) + `<span class="bought">Sold ${formatDate(l.sold[0])}</span>`
+            ? formatPrice(l.sold[1]) + `<span class="bought">${isRent(l) ? 'Rented' : 'Sold'} ${formatDate(l.sold[0])}</span>`
+            : isRent(l) ? (l.price ? formatPrice(l.price) + '<span class="bought">a month</span>' : 'No rent')
             : (l.price ? formatPrice(l.price) : 'No price') + boughtTag(l.bought, l.bought_est)}</div>
           ${l.below_needs ? `<div class="card-below">${l.below_needs.map(escHtml).join('<br>')}</div>` : ''}
           ${l.change && l.change.changes.length ? `<div class="card-change">${l.change.changes.map(escHtml).join('<br>')}</div>` : ''}
@@ -1567,9 +1751,9 @@ async function toggleFav(id) {
 
 // ------ Detail view ------
 // Opening a listing adds a history entry, so the phone's Back button closes it.
-// The listing at its Offer tab, where its suggested offers are (the first tab where it has none)
+// The listing at its Budget tab, where its suggested offers are (the first tab where it has none)
 function openOffers(id) {
-  detailTab = 'offer';
+  detailTab = 'budget';
   openDetail(id);
 }
 
@@ -1618,6 +1802,20 @@ const PROFILE_GROUPS = [
     ['monthly_debt_obligations', 'Monthly debt payments', 'money'],
     ['first_time_buyer', 'First-time buyer (land transfer tax rebate, up to $4,000)', 'bool'],
   ]],
+  ['Looking for', [
+    ['pursue_buying', 'Homes to buy', 'bool'],
+    ['pursue_renting', 'Homes to rent', 'bool'],
+  ]],
+  ['Buying vs renting (Offers tab)', [
+    ['compare_years', 'Years to compare', 'int'],
+    ['trends_online', 'Home value and rent growth: the trends found online', 'bool'],
+    ['home_growth_pct', 'Home value growth, % a year', 'num'],
+    ['invest_return_pct', 'Savings return, % a year', 'num'],
+    ['rent_growth_pct', 'Rent increases, % a year', 'num'],
+    ['fee_growth_pct', 'Condo fee increases, % a year', 'num'],
+    ['cost_growth_pct', 'Taxes, insurance, utilities rise, % a year', 'num'],
+    ['selling_cost_pct', 'Selling costs, % of the sale', 'num'],
+  ]],
   ['Budget', [
     ['price_ceiling', 'Most you\'d pay for a home', 'money'],
     ['monthly_allin_ceiling', 'Most per month, all-in', 'money'],
@@ -1657,14 +1855,24 @@ function showProfileValue(kind, v) {
   if (kind === 'bool') return v ? 'Yes' : 'No';
   if (kind === 'money') return '$' + Math.round(v || 0).toLocaleString();
   if (kind === 'pct') return ((v || 0) * 100).toFixed(2) + '%';
+  if (kind === 'num') return (v || 0) + '%';
   return String(v == null ? '' : v);
 }
 
 function profileInput(name, kind, v) {
   if (kind === 'bool') return `<input type="checkbox" data-field="${name}" data-kind="bool" ${v ? 'checked' : ''}>`;
-  const shown = kind === 'pct' ? +((v || 0) * 100).toFixed(3) : Math.round(v || 0);
-  const step = kind === 'pct' ? '0.01' : kind === 'money' ? '100' : '1';
-  return `<input type="number" inputmode="decimal" min="0" step="${step}" data-field="${name}" data-kind="${kind}" value="${shown}">`;
+  const shown = kind === 'pct' ? +((v || 0) * 100).toFixed(3) : kind === 'num' ? +(v || 0) : Math.round(v || 0);
+  const step = kind === 'pct' ? '0.01' : kind === 'num' ? '0.1' : kind === 'money' ? '100' : '1';
+  return `<input type="number" inputmode="decimal" ${kind === 'num' ? '' : 'min="0"'} step="${step}" data-field="${name}" data-kind="${kind}" value="${shown}">`;
+}
+
+// The trends found online, which stand in for the home value and rent growth while ticked
+function trendsNote(p) {
+  const t = p.trends_found;
+  if (!(p.fields || {}).trends_online) return '';
+  return `<p class="profile-note">${t ? `Trends found, on average: homes ${t.home_growth_pct > 0 ? '+' : ''}${t.home_growth_pct}% and rent `
+    + `${t.rent_growth_pct > 0 ? '+' : ''}${t.rent_growth_pct}% a year (Statistics Canada, CMHC and the sales the computer has recorded). `
+    + 'They are used in place of the two growth figures here while the box is ticked.' : 'No trends found yet: the figures here are used until they are.'}</p>`;
 }
 
 function renderProfile() {
@@ -1686,6 +1894,8 @@ function renderProfile() {
     }
     html += '</div>';
     if (title === 'Finances') html += '<div class="profile-group" id="rateGroup">' + ratesHtml(edit) + '</div>';
+    if (title === 'Looking for') html = html.replace(/<\/div>$/, '<p class="profile-note">Rentals are held to your most a month all-in (under Budget): rent, utilities and tenant insurance together.</p></div>');
+    if (title.startsWith('Buying vs renting')) html = html.replace(/<\/div>$/, trendsNote(p) + '</div>');
   }
   if (edit) html += '<button class="profile-save" id="profileSave" onclick="saveProfile()">Save</button>';
   $('profileBody').innerHTML = html;
@@ -1751,9 +1961,10 @@ async function saveProfile() {
     const kind = el.dataset.kind;
     if (kind === 'bool') { body[el.dataset.field] = el.checked; continue; }
     const n = parseFloat(el.value);
-    if (isNaN(n) || n < 0) { el.focus(); alert('Enter a number for each field.'); return; }
+    if (isNaN(n) || (n < 0 && kind !== 'num')) { el.focus(); alert('Enter a number for each field.'); return; }
     body[el.dataset.field] = kind === 'pct' ? n / 100 : kind === 'int' ? Math.round(n) : n;
   }
+  if (body.pursue_buying === false && body.pursue_renting === false) { alert('Tick homes to buy, homes to rent, or both.'); return; }
   for (const r of rateDrafts) {
     if (!(r.rate >= 0.001 && r.rate <= 0.2)) { alert('Enter each mortgage rate as a percentage, from 0.1 to 20.'); return; }
   }
@@ -1895,7 +2106,7 @@ async function removeShare(id, btn) {
 function renderDetail() {
   const d = detailData;
   const snap = d.snapshot || {};
-  const st = statusInfo(snap.status);
+  const st = statusInfo(snap.status, d.deal);
   $('detailTitle').textContent = d.address + (d.unit ? ' #' + d.unit : '');
   updateDetailFavBtn();
 
@@ -1919,6 +2130,7 @@ function renderDetail() {
   const sqftRange = sqftLo && (sqftLo.toLocaleString() +
     (snap.sqft_max && snap.sqft_max !== sqftLo ? ' - ' + snap.sqft_max.toLocaleString() : ''));
   const fields = [
+    ['Rent', d.deal === 'rent' && snap.list_price && formatPrice(snap.list_price) + '/mo'],
     ['Status', st.label],
     ['Beds', snap.beds],
     ['Baths', snap.baths],
@@ -2007,9 +2219,10 @@ function detailTabs(d) {
     ['highlights', 'Highlights', !!t.highlights],
     ['utilities', 'Utilities & Inclusions', !!t.utilities],
     ['budget', 'Budget', !!t.budget],
+    ['rent', 'Rent', !!t.rent],
     ['value', 'Value', !!t.value],
     ['offer', 'Offer', !!t.offer],
-    ['comparables', 'Comparables', !!price],
+    ['comparables', 'Comparables', !!price && d.deal !== 'rent'],  // sale prices only
     ['building', 'Building Sales', !!d.building_sales],
     ['commute', 'Commute', accessRole !== 'viewer'],  // where the owner lives and works
   ].filter(([, , shown]) => shown);
@@ -2033,6 +2246,7 @@ function renderTabs() {
       + renderAffordability(d.affordability) + '<div id="offerSuggestions"></div>';
       loadOfferSuggestions(d.id); break;
     case 'value': body.innerHTML = renderValue(t.value); break;
+    case 'rent': body.innerHTML = renderRent(t.rent, d.affordability); break;
     case 'offer': body.innerHTML = renderOffer(t.offer); break;
     case 'comparables': body.innerHTML = '<div id="compSection"></div>'; loadComparables(d.id); break;
     case 'building': body.innerHTML = renderBuildingSales(d.building_sales); break;
@@ -2636,6 +2850,23 @@ function renderAffordability(a) {
     <div class="afford-note">${more}${vsTarget}Monthly all-in is mortgage, taxes, fees, insurance, and the hydro, heat and water the fee doesn't cover (city averages)${a.profile ? `, using the &ldquo;${escHtml(a.profile)}&rdquo; profile on your computer` : ''}.</div>`;
 }
 
+// A rental's monthly cost, and whether a landlord would likely take the buyer
+function renderRent(r, a) {
+  if (!r) return '';
+  const row = (key, value, cls = '') => `<tr class="${cls}"><td class="key">${key}</td><td>${value}</td></tr>`;
+  const head = r.qualifies === true ? '<div class="afford-head yes">&#10003; Qualifies</div>'
+    : r.qualifies === false ? '<div class="afford-head no">&#10007; Doesn\'t qualify</div>' : '';
+  return `<div class="section-title">Monthly cost</div>
+    <table class="fig-table">
+      ${row('Rent', money(r.rent))}
+      ${row('Utilities (est.)', money(r.utilities))}
+      ${row('Tenant insurance', money(r.insurance))}
+      ${row('Monthly all-in', money(r.monthly), 'total')}
+    </table>
+    ${head}
+    <div class="afford-note">Landlords usually take a household whose rent is at most ${r.share_pct}% of its income${a && a.max_rent ? `: up to ${formatPrice(a.max_rent)} a month for yours` : ''}. Utilities are city averages; many rentals include some.</div>`;
+}
+
 // What other units in the building sold for (strata.ca, read by the computer), newest first.
 // Units like this one (same bedrooms, similar size) are outlined in green.
 const BSALES_SHOWN = 8;
@@ -2982,10 +3213,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && apiKey && $('mainApp').style.display !== 'none') pollJobs();
 });
 
-function statusInfo(status) {
+function statusInfo(status, deal) {
   const s = status || 'UNKNOWN';
   const sold = SOLD_STATUSES.has(s);
-  return { label: STATUS_LABELS[s] || s, sold, cls: s === 'FOR_SALE' ? 'for-sale' : sold ? 'sold' : '' };
+  const label = deal === 'rent' && s === 'FOR_SALE' ? 'For Rent' : deal === 'rent' && sold ? 'Rented' : STATUS_LABELS[s] || s;
+  return { label, sold, cls: s === 'FOR_SALE' ? 'for-sale' : sold ? 'sold' : '' };
 }
 function errorState(message, retryCall) {
   return `<div class="empty-state"><div class="icon">&#x26A0;</div><p>${escHtml(message)}</p>` +

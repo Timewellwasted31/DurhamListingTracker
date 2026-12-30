@@ -181,8 +181,42 @@ def build_search_urls(profile: BuyerProfile, sites: list[str] | None = None) -> 
                 "description": f"condominiums.ca — {city.title()} condos",
             })
 
+    if not profile.pursue_buying:
+        results = []
     for r in results:
         r["max_price"] = price_max
+    if profile.pursue_renting:
+        results += rental_search_urls(profile, enabled, wants_condo, wants_townhouse)
+    return results
+
+
+def rental_search_urls(profile: BuyerProfile, enabled: set[str], wants_condo: bool,
+                       wants_townhouse: bool) -> list[dict]:
+    """The homes-for-rent pages, for a profile that rents: strata.ca's and condos.ca's (the sites
+    whose pages tell a rental apart), up to the rent the most a month all-in leaves room for."""
+    # Rent up to the most a month all-in, less the tenant's utilities and insurance
+    limit = profile.rent_limit(buffered=profile.show_buffer_listings)
+    rent_max = int(limit) if limit else None
+    results = []
+    for city in profile.search_cities():
+        city_lower = city.lower().strip()
+        strata_slug = CITY_SLUGS_STRATA.get(city_lower)
+        if "strata.ca" in enabled and strata_slug:
+            params = {k: v for k, v in (("maxPrice", rent_max), ("minBed", profile.min_beds or None)) if v}
+            qs = ("?" + urlencode(params)) if params else ""
+            for kind, wanted in (("condos", wants_condo), ("townhouses", wants_townhouse)):
+                if wanted:
+                    results.append({"site": "strata.ca", "city": city, "deal": "rent",
+                                    "url": f"https://strata.ca/{strata_slug}/{kind}-for-rent{qs}",
+                                    "description": f"strata.ca — {city.title()} {kind} for rent"})
+        if "condos.ca" in enabled and wants_condo:
+            # No filters in the address: condos.ca's page lists nothing with them (Dec 29, 2026);
+            # the rent limit is checked on each rental instead
+            results.append({"site": "condos.ca", "city": city, "deal": "rent",
+                            "url": f"https://condos.ca/{city_lower}/condos-for-rent",
+                            "description": f"condos.ca — {city.title()} condos for rent"})
+    for r in results:
+        r["max_price"] = rent_max
     return results
 
 
@@ -327,14 +361,14 @@ def extract_listing_urls_from_html(html: str, site: str) -> list[str]:
             r'href="(https?://condos\.ca/[^"]+/[^"]*\d+[^"]*)"', html
         ):
             url = m.group(1)
-            if "/condos-for-sale" not in url:
+            if "/condos-for-sale" not in url and "/condos-for-rent" not in url:
                 urls.add(url)
         # Relative: /city/building/unit-MLS
         for m in re.finditer(
             r'href="(/[a-z][a-z0-9-]*/[a-z0-9][a-z0-9-]*/[^"]*\d+[^"]*)"', html
         ):
             path = m.group(1)
-            if "/condos-for-sale" not in path and not path.startswith("/_"):
+            if "/condos-for-sale" not in path and "/condos-for-rent" not in path and not path.startswith("/_"):
                 urls.add("https://condos.ca" + path)
 
     elif site == "realtor.ca":

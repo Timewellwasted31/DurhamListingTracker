@@ -148,6 +148,19 @@ def suggestions_stamp() -> tuple:
         return tuple(conn.execute("SELECT count(*), max(updated), sum(price) FROM offer_suggestions").fetchone())
 
 
+def all_offers() -> dict[int, list[dict]]:
+    """Every listing's suggested offers: {listing id: [{"author", "official", "price", "down",
+    "note", "updated"}]}, the official one first, then by when they were made."""
+    out: dict[int, list[dict]] = {}
+    with _connect() as conn:
+        for r in conn.execute("SELECT listing_id, author_id, author, price, down, note, updated "
+                              "FROM offer_suggestions ORDER BY author_id != ?, updated", (OFFICIAL,)):
+            out.setdefault(r[0], []).append({"author": r[2] or "Someone", "official": r[1] == OFFICIAL,
+                                             "price": r[3], "down": r[4], "note": r[5] or "",
+                                             "updated": r[6] or ""})
+    return out
+
+
 def offer_counts() -> dict[int, tuple[int, str]]:
     """Each listing with suggested offers (the official one and everyone's): (how many, when the
     latest was made or changed)."""

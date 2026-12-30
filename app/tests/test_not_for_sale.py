@@ -62,10 +62,14 @@ def test_what_is_not_a_home(kind, skipped):
 def quiet_fetch(monkeypatch):
     """fetch_listing with storage and pauses stubbed out; returns what it deleted and passed over."""
     deleted, passed, stored = [], [], []
+    rentals = []  # a rental passed over is marked as one
     monkeypatch.setattr(fetcher, "_check_robots", lambda *a: True)
     monkeypatch.setattr(fetcher.time, "sleep", lambda s: None)
     monkeypatch.setattr(fetcher, "delete_listing", deleted.append)
-    monkeypatch.setattr(fetcher, "pass_over", passed.append)
+    monkeypatch.setattr(fetcher, "pass_over",
+                        lambda url, rental=False: passed.append(url) or (rental and rentals.append(url)))
+    monkeypatch.setattr(fetcher, "set_listing_deal", lambda lid, deal: stored.append((lid, deal)))
+    monkeypatch.setattr(fetcher, "_passed_rentals", rentals, raising=False)
     monkeypatch.setattr(fetcher, "add_snapshot", lambda snap: stored.append(snap) or 1)
     return deleted, passed, stored
 
@@ -93,6 +97,16 @@ def test_a_rental_is_dropped_and_passed_over(quiet_fetch):
     listing, result = _fetch({"is_rental": True, "status": "SOLD", "address": "340 Watson St W"})
     assert result == (None, [])
     assert deleted == [40] and passed == [listing.url] and stored == []
+    assert fetcher._passed_rentals == [listing.url]
+
+
+def test_a_rental_is_kept_as_one_when_the_buyer_rents(quiet_fetch, monkeypatch):
+    deleted, passed, stored = quiet_fetch
+    monkeypatch.setattr(fetcher, "rentals_wanted", lambda: True)
+    listing, (snap, _) = _fetch({"is_rental": True, "status": "FOR_SALE", "list_price": 1900.0,
+                                 "taxes_annual": 1900.0, "address": "340 Watson St W"})
+    assert deleted == [] and passed == [] and listing.deal == "rent" and (40, "rent") in stored
+    assert snap.list_price == 1900 and snap.taxes_annual is None  # a site's "tax" on a rental is the rent
 
 
 @pytest.fixture
@@ -115,6 +129,14 @@ def test_passed_over_pages_are_remembered_for_a_while(temp_db):
     db.pass_over("https://www.rew.ca/properties/157-harrisview-street-w-ajax-on")
     assert set(json.loads(db.get_state("passed_over"))) == {
         "https://www.rew.ca/properties/157-harrisview-street-w-ajax-on"}  # the stale one is gone
+
+
+def test_rentals_passed_over_come_back_when_the_buyer_rents(temp_db):
+    db = temp_db
+    db.pass_over(URL, rental=True)
+    db.pass_over("https://www.rew.ca/properties/157-harrisview-street-w-ajax-on")  # a lot
+    assert len(db.passed_over()) == 2
+    assert db.passed_over(rentals_wanted=True) == {"https://www.rew.ca/properties/157-harrisview-street-w-ajax-on"}
 
 
 def test_a_fee_without_a_size_still_opens():

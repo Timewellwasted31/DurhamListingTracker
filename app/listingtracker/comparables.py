@@ -164,7 +164,8 @@ def scan_comparables(favorites: list[Listing]) -> tuple[int, list[str]]:
         get_snapshots_for_listing, upsert_comparable, delete_stale_comparables,
     )
 
-    all_listings = get_all_listings(active_only=True)
+    # Homes for sale only: a rental's price is its monthly rent
+    all_listings = [lst for lst in get_all_listings(active_only=True) if lst.deal != "rent"]
     by_id = {lst.id: lst for lst in all_listings}
     all_snapshots = get_all_latest_snapshots()
     market = pricehistory.market_pattern()
@@ -172,7 +173,7 @@ def scan_comparables(favorites: list[Listing]) -> tuple[int, list[str]]:
 
     for fav in favorites:
         fav_snap = all_snapshots.get(fav.id) or get_latest_snapshot(fav.id)
-        if not fav_snap or not fav_snap.list_price:
+        if not fav_snap or not fav_snap.list_price or fav.deal == "rent":
             continue
         target = fav_snap.list_price + PRICE_TOLERANCE
 
@@ -218,9 +219,10 @@ def comparables_for(listing: Listing, snap: Snapshot, with_trends: bool = True) 
 
     from listingtracker import listingplaces, purchaseprice
 
-    if not snap or not snap.list_price:
+    if not snap or not snap.list_price or getattr(listing, "deal", "sale") == "rent":
         return []
-    all_listings = get_all_listings(active_only=True)
+    # Homes for sale only: a rental's price is its monthly rent
+    all_listings = [lst for lst in get_all_listings(active_only=True) if lst.deal != "rent"]
     by_id = {lst.id: lst for lst in all_listings}
     all_snapshots = get_all_latest_snapshots()
     guesser = purchaseprice.type_guesser(all_listings, all_snapshots)

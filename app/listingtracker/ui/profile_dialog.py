@@ -291,6 +291,58 @@ class ProfileDialog(QDialog):
         budget_tab = QWidget()
         budget_layout = QVBoxLayout(budget_tab)
 
+        # What the buyer looks for: homes to buy, to rent, or both
+        look_group = QGroupBox("Looking for")
+        look_form = QFormLayout()
+        self.pursue_buying = QCheckBox("Homes to buy")
+        self.pursue_buying.setChecked(self.profile.pursue_buying)
+        look_form.addRow(self.pursue_buying)
+        self.pursue_renting = QCheckBox("Homes to rent (searches find rentals too)")
+        self.pursue_renting.setChecked(self.profile.pursue_renting)
+        look_form.addRow(self.pursue_renting)
+        rent_note = QLabel("Rentals are held to the most a month all-in (Budget, below): rent, utilities and "
+                           "tenant insurance together.")
+        rent_note.setWordWrap(True)
+        rent_note.setStyleSheet("color: #aaa; font-size: 11px;")
+        look_form.addRow(rent_note)
+        look_group.setLayout(look_form)
+        budget_layout.addWidget(look_group)
+
+        # What the Offers tab assumes when it sets buying against renting (rentvsbuy)
+        rvb_group = QGroupBox("Buying vs renting (Offers tab)")
+        rvb_form = QFormLayout()
+        self.compare_years = QSpinBox()
+        self.compare_years.setRange(1, 30)
+        self.compare_years.setValue(self.profile.compare_years)
+        rvb_form.addRow("Years to compare:", self.compare_years)
+        self._rvb_spins = {}
+        for name, label, low in (("home_growth_pct", "Home value growth:", -10),
+                                 ("invest_return_pct", "Savings return:", 0),
+                                 ("rent_growth_pct", "Rent increases:", 0),
+                                 ("fee_growth_pct", "Condo fee increases:", 0),
+                                 ("cost_growth_pct", "Taxes, insurance, utilities rise:", 0),
+                                 ("selling_cost_pct", "Selling costs (of the sale):", 0)):
+            spin = QDoubleSpinBox()
+            spin.setRange(low, 15)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.5)
+            spin.setSuffix("% a year" if name != "selling_cost_pct" else "%")
+            spin.setValue(getattr(self.profile, name))
+            rvb_form.addRow(label, spin)
+            self._rvb_spins[name] = spin
+        # Home value growth and rent increases can follow the trends found online
+        self.trends_online = QCheckBox("Home value growth and rent increases: the trends found online")
+        self.trends_online.setChecked(self.profile.trends_online)
+        self.trends_found = QLabel()
+        self.trends_found.setWordWrap(True)
+        self.trends_found.setStyleSheet("color: #aaa; font-size: 11px;")
+        self.trends_online.toggled.connect(self._show_trends_found)
+        rvb_form.insertRow(1, self.trends_online)
+        rvb_form.insertRow(2, self.trends_found)
+        self._show_trends_found()
+        rvb_group.setLayout(rvb_form)
+        budget_layout.addWidget(rvb_group)
+
         gen_group = QGroupBox("General")
         gen_form = QFormLayout()
 
@@ -725,6 +777,9 @@ class ProfileDialog(QDialog):
             )
             self.name_edit.setFocus()
             return
+        if not self.pursue_buying.isChecked() and not self.pursue_renting.isChecked():
+            QMessageBox.warning(self, "Looking for", "Tick homes to buy, homes to rent, or both.")
+            return
         super().accept()
 
     def _add_poi(self):
@@ -780,6 +835,25 @@ class ProfileDialog(QDialog):
         else:
             self.rate_found.setText("No rate found online yet: the rate above is used until one is.")
 
+    def _show_trends_found(self):
+        """With the box ticked, the trends found (on average) in place of the two figures typed."""
+        from listingtracker import markettrends
+        online = self.trends_online.isChecked()
+        for name in ("home_growth_pct", "rent_growth_pct"):
+            self._rvb_spins[name].setEnabled(not online)
+        if not online:
+            self.trends_found.setText("")
+            return
+        typical = markettrends.typical()
+        if typical:
+            self._rvb_spins["home_growth_pct"].setValue(round(typical[0] * 100, 1))
+            self._rvb_spins["rent_growth_pct"].setValue(round(typical[1] * 100, 1))
+            self.trends_found.setText(f"Trends found, on average: homes {typical[0] * 100:+.1f}% and rent "
+                                      f"{typical[1] * 100:+.1f}% a year (Statistics Canada, CMHC and the sales "
+                                      "the app has recorded), read again each week.")
+        else:
+            self.trends_found.setText("No trends found yet: the figures below are used until they are.")
+
     def get_profile(self) -> BuyerProfile:
         pois = [self.poi_list.item(i).text() for i in range(self.poi_list.count())]
         breakers = [self.breakers_list.item(i).text() for i in range(self.breakers_list.count())]
@@ -810,6 +884,11 @@ class ProfileDialog(QDialog):
             insurance_estimate=self.ins.value(),
             price_target=self.price_target.value(),
             price_ceiling=self.price_ceiling.value(),
+            pursue_buying=self.pursue_buying.isChecked(),
+            pursue_renting=self.pursue_renting.isChecked(),
+            compare_years=self.compare_years.value(),
+            trends_online=self.trends_online.isChecked(),
+            **{name: spin.value() for name, spin in self._rvb_spins.items()},
             monthly_allin_ceiling=self.monthly_ceil.value(),
             monthly_allin_target=self.monthly_target.value(),
             max_maintenance_fee=self.max_maint_fee.value(),

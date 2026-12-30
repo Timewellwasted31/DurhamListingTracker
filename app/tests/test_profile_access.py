@@ -63,7 +63,7 @@ def test_a_peer_sees_the_finances_figures(home):
         "fields": {name: getattr(home[1], name) for name, *_ in api.PROFILE_FIELDS},
         "rates": [{"kind": "fixed", "term": 5, "rate": home[1].contract_rate,
                    "amortization": home[1].amortization_years, "main": True}],
-        "rate_found": None}  # no rates read online in tests (conftest)
+        "rate_found": None, "trends_found": None}  # nothing read online in tests (conftest)
 
 
 def post(body):

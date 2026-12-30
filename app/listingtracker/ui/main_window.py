@@ -746,6 +746,13 @@ class MainWindow(QMainWindow):
         self._map_btn.clicked.connect(lambda: self._set_view(1))
         tb_layout.addWidget(self._map_btn)
 
+        # The Offers view: the best homes and every suggested offer, by value score
+        self._offers_btn = QPushButton("Offers")
+        self._offers_btn.setCheckable(True)
+        self._offers_btn.setStyleSheet(self._list_btn.styleSheet())
+        self._offers_btn.clicked.connect(lambda: self._set_view(2))
+        tb_layout.addWidget(self._offers_btn)
+
         tb_layout.addStretch()
 
         self.last_refresh_label = QLabel("Last refresh: never")
@@ -856,6 +863,13 @@ class MainWindow(QMainWindow):
         # Filter/sort row
         filter_row = QHBoxLayout()
         filter_row.setContentsMargins(8, 4, 8, 4)
+        # Homes to buy or to rent, when the profile looks for both
+        self.deal_combo = QComboBox()
+        self.deal_combo.addItems(["Buying", "Renting"])
+        self.deal_combo.setFixedHeight(24)
+        self.deal_combo.setVisible(False)
+        self.deal_combo.currentTextChanged.connect(self._apply_filters)
+        filter_row.addWidget(self.deal_combo)
         self.sort_combo = QComboBox()
         self.sort_combo.addItems([
             "Default",
@@ -938,6 +952,10 @@ class MainWindow(QMainWindow):
         self._view_stack = QStackedWidget()
         self._view_stack.addWidget(splitter)
         self._view_stack.addWidget(self._map_overview)
+        from listingtracker.ui.offers_board import OffersBoard
+        self._offers_board = OffersBoard()
+        self._offers_board.listing_chosen.connect(self._on_board_listing_chosen)
+        self._view_stack.addWidget(self._offers_board)
         root.addWidget(self._view_stack, 1)
 
         version_label = QLabel(f"v{__version__}")
@@ -1007,14 +1025,33 @@ class MainWindow(QMainWindow):
         self._sync_map_data()
 
     def _sync_map_data(self):
+        # Homes for sale: the map's colours and figures are a buyer's (a rental's price is its rent)
         self._map_overview.set_data(
-            self._listings_cache, self._listing_snapshots, self._active_profile,
+            [lst for lst in self._listings_cache if lst.deal != "rent"], self._listing_snapshots,
+            self._active_profile,
         )
 
     def _set_view(self, index: int):
         self._view_stack.setCurrentIndex(index)
         self._list_btn.setChecked(index == 0)
         self._map_btn.setChecked(index == 1)
+        self._offers_btn.setChecked(index == 2)
+        if index == 2:
+            self._offers_board.set_buyer(self.finance_cfg, self._active_profile)
+            self._offers_board.refresh()
+
+    def _on_board_listing_chosen(self, listing_id: int, deal: str, at_offer: bool):
+        """A home clicked on the Offers view: shown in the list (the buying or renting list), at
+        its Budget tab (where its suggested offers are) when it was a suggested offer."""
+        if self._active_deal() != deal and self.deal_combo.isVisible():
+            self.deal_combo.setCurrentText("Renting" if deal == "rent" else "Buying")
+        self._on_map_listing_selected(listing_id)
+        if at_offer:
+            tabs = self.detail_pane.tabs
+            for i in range(tabs.count()):
+                if tabs.tabText(i) == "Budget":
+                    tabs.setCurrentIndex(i)
+                    break
 
     def _on_map_listing_selected(self, listing_id: int):
         self._set_view(0)
@@ -1024,8 +1061,18 @@ class MainWindow(QMainWindow):
                 self.listing_list.setCurrentItem(item)
                 break
 
+    def _active_deal(self) -> str:
+        """"sale" or "rent": the kind of listing the list shows, by what the profile looks for."""
+        p = self._active_profile
+        if p and not p.pursue_buying:
+            return "rent"
+        if p and p.pursue_renting:
+            return "rent" if self.deal_combo.currentText() == "Renting" else "sale"
+        return "sale"
+
     def _update_profile_summary(self):
         p = self._active_profile
+        self.deal_combo.setVisible(bool(p and p.pursue_buying and p.pursue_renting))
         if not p:
             self.profile_summary.setText("")
             self.setWindowTitle("Durham Listing Tracker")
@@ -1257,7 +1304,10 @@ class MainWindow(QMainWindow):
         below_only = self.filter_below_needs.isChecked()
         below_hidden = 0
 
+        deal = self._active_deal()
         for listing in self._listings_cache:
+            if listing.deal != deal:  # homes to buy, or to rent
+                continue
             snap = self._listing_snapshots.get(listing.id)
             # Homes under the profile's size, bedrooms or bathrooms show only when asked for
             # (a favourite always shows)
@@ -1271,7 +1321,15 @@ class MainWindow(QMainWindow):
             listing_class = "within"
             mcc = 0.0
             vscore = 0.0
-            if profile and snap and snap.list_price:
+            if deal == "rent" and snap and snap.list_price:
+                from listingtracker.homefigures import figures
+                figs = figures(snap, cfg, listing.city, rental=True)
+                mcc, vscore = figs.get("monthly") or 0.0, figs.get("value") or 0.0
+                # Held to the most a month all-in, like a home to buy
+                ceiling = profile.monthly_allin_ceiling if profile else 0
+                listing_class = ("over" if ceiling and mcc > profile.buffered_monthly_ceiling()
+                                 else "buffer" if ceiling and mcc > ceiling else "within")
+            elif profile and snap and snap.list_price:
                 home_cfg = utilitycosts.cfg_for(cfg, snap, listing.city)  # with its own utilities
                 mcc = monthly_carrying_cost(
                     snap.list_price, snap.maintenance_fee or 0,
@@ -1288,7 +1346,11 @@ class MainWindow(QMainWindow):
 
             if qualifies_only and snap and not lastcheck.can_buy(snap.status):
                 continue  # sold or withdrawn: there's nothing to buy
-            if qualifies_only and snap and snap.list_price:
+            if qualifies_only and snap and snap.list_price and deal == "rent":
+                from listingtracker import rentals
+                if not rentals.qualifies(snap.list_price, utilitycosts.cfg_for(cfg, snap, listing.city)):
+                    continue
+            elif qualifies_only and snap and snap.list_price:
                 if not qualifies(
                     snap.list_price, snap.maintenance_fee or 0,
                     snap.taxes_annual or 0, snap.fee_includes or "", cfg
@@ -1416,9 +1478,13 @@ class MainWindow(QMainWindow):
                 line2_parts = []
                 if snap:
                     status_str = snap.status.value if isinstance(snap.status, Status) else "?"
+                    shown_status = status_str.replace("_", " ")
+                    if listing.deal == "rent":  # a rental: its rent a month, for rent then rented
+                        shown_status = {"FOR_SALE": "FOR RENT", "SOLD": "RENTED",
+                                        "SOLD_CONDITIONAL": "RENTED"}.get(status_str, shown_status)
                     if snap.list_price:
-                        line2_parts.append(f"${snap.list_price:,.0f}")
-                    line2_parts.append(status_str.replace("_", " "))
+                        line2_parts.append(f"${snap.list_price:,.0f}" + ("/mo" if listing.deal == "rent" else ""))
+                    line2_parts.append(shown_status)
                     if snap.beds:
                         line2_parts.append(f"{snap.beds}bd")
                     if snap.sqft_min:
@@ -1996,7 +2062,7 @@ class MainWindow(QMainWindow):
         existing_urls = {listing.url for listing in get_all_listings(active_only=False)}
         # Pages lately found not to be homes for sale (rented units, lots) aren't loaded again
         from listingtracker.db import passed_over, linked_urls
-        existing_urls |= passed_over()
+        existing_urls |= passed_over(rentals_wanted=bool(self._active_profile and self._active_profile.pursue_renting))
         # nor are a tracked home's copies on other sites, already known to be that home
         existing_urls |= linked_urls()
         new_urls = [u for u in normalized if u not in existing_urls]

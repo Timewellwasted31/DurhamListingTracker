@@ -53,6 +53,7 @@ class Listing:
     active: bool = True
     favorited: bool = False
     user_notes: str = ""
+    deal: str = "sale"  # "sale", or "rent" for a home for rent (its price is the monthly rent)
 
 
 @dataclass

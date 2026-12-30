@@ -33,6 +33,7 @@ from listingtracker.ui.commute_tab import CommuteTab
 from listingtracker import db as listing_db
 from listingtracker import images as listing_images
 from listingtracker import pricehistory
+from listingtracker import rentals
 from listingtracker import detailtabs
 
 logger = logging.getLogger(__name__)
@@ -648,16 +649,23 @@ class DetailPane(QWidget):
                 "BLOCKED": "#ffa726", "UNKNOWN": "#666",
             }
             c = colors.get(status_text, "#666")
+            shown = status_text.replace("_", " ")
+            if rentals.is_rental(listing):  # a rental is for rent, then rented
+                shown = {"FOR_SALE": "FOR RENT", "SOLD": "RENTED", "SOLD_CONDITIONAL": "RENTED"}.get(status_text, shown)
             self.status_label.setText(
                 f'<span style="color:{c}; font-weight:bold; font-size:13px;">'
-                f'● {status_text.replace("_", " ")}</span>'
+                f'● {shown}</span>'
             )
         else:
             self.status_label.setText('<span style="color:#666;">No data yet</span>')
 
         # Price hero
         sold = self._prices.sold
-        if snap and sold:
+        if snap and snap.list_price and rentals.is_rental(listing):
+            self.price_hero.setText(f'${snap.list_price:,.0f}&nbsp;&nbsp;<span style="font-size:12px; '
+                                    f'font-weight:normal; color:#999;">a month</span>')
+            self.price_hero.setVisible(True)
+        elif snap and sold:
             # A sold listing leads with what it sold for, and when, beside what it asked
             day = date.fromisoformat(sold[0][:10])
             when = f"{day:%b} {day.day}, {day.year}"
@@ -721,10 +729,13 @@ class DetailPane(QWidget):
         if not can_buy(snap.status):
             self.qualify_label.setVisible(False)  # sold or withdrawn: nothing to qualify for
         elif snap.list_price:
-            q = qualifies(
-                snap.list_price, snap.maintenance_fee or 0,
-                snap.taxes_annual or 0, fee_includes, cfg
-            )
+            if rentals.is_rental(listing):
+                q = rentals.qualifies(snap.list_price, cfg)
+            else:
+                q = qualifies(
+                    snap.list_price, snap.maintenance_fee or 0,
+                    snap.taxes_annual or 0, fee_includes, cfg
+                )
             if breakers:
                 self.qualify_label.setText(f"DEAL BREAKER: {breakers[0]}")
                 self.qualify_label.setStyleSheet(QUALIFY_NO)
@@ -806,32 +817,37 @@ class DetailPane(QWidget):
         util_tab = self._build_utilities_tab(snap, fee_includes)
         self.tabs.addTab(util_tab, "Utilities && Inclusions")
 
-        # Tab 3: Budget
-        budget_tab = self._build_budget_tab(snap, fee_includes)
-        self.tabs.addTab(budget_tab, "Budget")
+        if rentals.is_rental(listing):
+            # A rental: no budget, offer or sales; its own monthly cost and value
+            if snap.list_price:
+                self.tabs.addTab(self._build_rent_tab(snap), "Rent && Value")
+        else:
+            # Tab 3: Budget
+            budget_tab = self._build_budget_tab(snap, fee_includes)
+            self.tabs.addTab(budget_tab, "Budget")
 
-        # Tab 4: Value Score
-        if snap.list_price:
-            value_tab = self._build_value_tab(snap, fee_includes)
-            self.tabs.addTab(value_tab, "Value")
+            # Tab 4: Value Score
+            if snap.list_price:
+                value_tab = self._build_value_tab(snap, fee_includes)
+                self.tabs.addTab(value_tab, "Value")
 
-        # Offer tab (combined offer + financials)
-        if snap.list_price:
-            offer_tab = self._build_offer_tab(snap, listing.id, fee_includes, listing.city or "", listing)
-            self.tabs.addTab(offer_tab, "Offer")
+            # Offer tab (combined offer + financials)
+            if snap.list_price:
+                offer_tab = self._build_offer_tab(snap, listing.id, fee_includes, listing.city or "", listing)
+                self.tabs.addTab(offer_tab, "Offer")
 
-        if snap.list_price:
-            comp_tab = self._build_comparables_tab(listing, snap)
-            self.tabs.addTab(comp_tab, "Comparables")
+            if snap.list_price:
+                comp_tab = self._build_comparables_tab(listing, snap)
+                self.tabs.addTab(comp_tab, "Comparables")
 
-        try:
-            from listingtracker import buildingsales
-            building = buildingsales.summary_for(listing, snap)
-        except Exception as e:  # the sales are extra: never let them stop the listing showing
-            logger.warning("Building sales unavailable for %s: %s", listing.url, e)
-            building = None
-        if building:
-            self.tabs.addTab(self._build_building_sales_tab(building), "Building Sales")
+            try:
+                from listingtracker import buildingsales
+                building = buildingsales.summary_for(listing, snap)
+            except Exception as e:  # the sales are extra: never let them stop the listing showing
+                logger.warning("Building sales unavailable for %s: %s", listing.url, e)
+                building = None
+            if building:
+                self.tabs.addTab(self._build_building_sales_tab(building), "Building Sales")
 
         from listingtracker import discussion
         from listingtracker.ui.discussion_panel import CommentsTab
@@ -1044,6 +1060,45 @@ class DetailPane(QWidget):
                                           details=self._suggestion_details,
                                           try_offer=self._try_suggested_offer))
 
+        layout.addStretch()
+        return w
+
+    def _build_rent_tab(self, snap: Snapshot) -> QWidget:
+        """A rental's monthly cost, whether a landlord would likely take the buyer, and its value
+        score (rentals)."""
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setContentsMargins(4, 4, 4, 4)
+        cfg = self._listing_cfg()
+        v = rentals.value_metrics(snap.list_price, snap.sqft_min, snap.sqft_max, snap.beds, cfg)
+        score = v.score or 0
+        color = "#66bb6a" if score >= 60 else "#ffa726" if score >= 40 else "#ef5350"
+        head = QLabel(f"Value Score: {v.score:.0f}" if v.score is not None else "Value Score: —")
+        head.setStyleSheet(f"color: {color}; font-size: 22px; font-weight: bold; margin-bottom: 8px;")
+        head.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(head)
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        grid.setHorizontalSpacing(24)
+        rows = [("Rent", f"${snap.list_price:,.0f}"),
+                ("Utilities (est.)", f"${rentals.utilities(cfg):,.0f}"),
+                ("Tenant insurance", f"${rentals.TENANT_INSURANCE:,.0f}"),
+                ("Monthly all-in", f"${v.monthly_cost:,.0f}" if v.monthly_cost else "—"),
+                ("Rent / sqft", f"${v.rent_psf:.2f}" if v.rent_psf else "—")]
+        rows += [(label, f"{sub:.0f}  ({weight * 100:.0f}% of the score)") for label, sub, weight in v.components]
+        for r, (label, value) in enumerate(rows):
+            grid.addWidget(self._hl_key(label), r, 0)
+            grid.addWidget(self._hl_val(value), r, 1)
+        layout.addLayout(grid)
+        q = rentals.qualifies(snap.list_price, cfg)
+        share = f"{rentals.RENT_SHARE_OF_INCOME * 100:.0f}%"
+        note = QLabel(("Landlords usually take a household whose rent is at most " + share + " of its income"
+                       + (f": up to ${cfg.annual_income / 12 * rentals.RENT_SHARE_OF_INCOME:,.0f} a month for yours"
+                          if cfg.annual_income > 0 else "") + ". " if q is not None else "")
+                      + "Utilities are city averages; many rentals include some.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: #999; font-size: 11px; margin-top: 8px;")
+        layout.addWidget(note)
         layout.addStretch()
         return w
 

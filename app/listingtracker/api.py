@@ -180,7 +180,7 @@ def list_listings(role: str = Depends(verify_api_key)):
         est = None if bought else purchaseprice.estimate(purchaseprice.home_for(lst, snap, guesser), pool)
         card = _summary(lst, snap, images.get(lst.id), bought, est,
                         own_sale(sales.get(lst.id, []), list_dates.get(lst.id), snap.status) if snap else None)
-        money = _money(snap, cfg, lst.city)
+        money = _money(snap, cfg, lst.city, rental=lst.deal == "rent")
         if _private_finances(role):
             money = {"pos": money.get("pos")}
         card.update(_compact(money))
@@ -219,41 +219,39 @@ def _buyer_summary(cfg, profile) -> dict:
         "monthly_target": (profile.monthly_allin_target or None) if profile else None,
         "monthly_ceiling": profile.monthly_allin_ceiling if profile else None,
         "price_ceiling": profile.price_ceiling if profile else None,
+        # What the buyer looks for: homes to buy, to rent, or both
+        "buying": False if profile and not getattr(profile, "pursue_buying", True) else None,
+        "renting": True if getattr(profile, "pursue_renting", False) else None,
+        # The rent the most a month all-in leaves room for, after utilities and insurance
+        "rent_limit": round(profile.rent_limit(), -1) if getattr(profile, "pursue_renting", False)
+        and profile.rent_limit() else None,
     })
 
 
-def _money(snap, cfg, city: str = "") -> dict:
-    """Whether the buyer qualifies at the asking price, and the monthly all-in cost (with the
-    utilities the fee doesn't cover, at the city's averages)."""
-    from listingtracker.finance import monthly_carrying_cost, qualifies
-    from listingtracker.lastcheck import can_buy
-    from listingtracker.utilitycosts import cfg_for
+def _money(snap, cfg, city: str = "", rental: bool = False) -> dict:
+    """Whether the buyer qualifies at the asking price (or rent), the monthly all-in cost (with
+    the utilities the fee doesn't cover, at the city's averages) and the Value tab's score."""
+    from listingtracker.homefigures import figures
 
     if not snap or not snap.list_price:
         return {}
-    from listingtracker.valuescore import compute_value_metrics
-
-    cfg = cfg_for(cfg, snap, city)
-    args = (snap.list_price, snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg)
-    score = compute_value_metrics(snap.list_price, snap.maintenance_fee, snap.taxes_annual, snap.fee_includes or "",
-                                  snap.sqft_min, snap.sqft_max, snap.beds, cfg).score
-    return {
-        "value": round(score) if score is not None else None,  # the Value tab's score, for sorting
-        # A sold home can't be bought, so it neither qualifies nor fails to
-        "qualifies": qualifies(*args) if cfg.annual_income > 0 and can_buy(getattr(snap, "status", None)) else None,
-        "monthly": round(monthly_carrying_cost(*args)),
-        "pos": True if snap.power_of_sale else None,
-    }
+    return {**figures(snap, cfg, city, rental), "pos": True if snap.power_of_sale else None}
 
 
-def _affordability(snap, cfg, profile, city: str = "") -> dict | None:
+def _affordability(snap, cfg, profile, city: str = "", rental: bool = False) -> dict | None:
     """The phone's version of the desktop's qualification badge and budget figures."""
     from listingtracker.finance import max_qualifying_price
     from listingtracker.search import check_deal_breakers
 
     if not snap:
         return None
-    out = _money(snap, cfg, city)
+    out = _money(snap, cfg, city, rental)
+    if rental:
+        from listingtracker.rentals import RENT_SHARE_OF_INCOME
+        if cfg.annual_income > 0:  # the most rent a landlord would likely take the buyer at
+            out["max_rent"] = round(cfg.annual_income / 12 * RENT_SHARE_OF_INCOME, -1)
+        out.update(_buyer_summary(cfg, profile))
+        return _compact(out) or None
     if cfg.annual_income > 0:
         out["max_price"] = round(max_qualifying_price(
             snap.maintenance_fee or 0, snap.taxes_annual or 0, snap.fee_includes or "", cfg), -3)
@@ -277,6 +275,7 @@ def _summary(lst, snap, image_url, bought, estimate=None, sold=None) -> dict:
         # [year, price] estimated from similar sales, when no purchase is on record
         "bought_est": [estimate.year, estimate.price] if estimate else None,
         "sold": list(sold) if sold else None,  # [date, price] this listing sold for
+        "deal": "rent" if getattr(lst, "deal", "sale") == "rent" else None,  # its price is a monthly rent
     }
     if snap:
         card.update(
@@ -308,7 +307,7 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         purchaseprice.home_for(lst, snap, purchaseprice.type_guesser()), purchaseprice.sales_pool())
 
     peers = {}
-    if snap and snap.list_price and snap.beds:
+    if snap and snap.list_price and snap.beds and lst.deal != "rent":  # sale prices only
         sqft = snap.sqft_max or snap.sqft_min or 0
         peers = get_peer_stats(listing_id, lst.city, snap.beds, snap.list_price, sqft)
 
@@ -318,7 +317,7 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
     if _private_finances(role):
         if tabs:
             tabs = {k: v for k, v in tabs.items()
-                    if k not in ("budget_target", "value", "offer", "commute")}
+                    if k not in ("budget_target", "value", "offer", "commute", "rent")}
         listing.pop("user_notes", None)
     return _compact({
         **listing,
@@ -331,7 +330,8 @@ def get_listing(listing_id: int, role: str = Depends(verify_api_key)):
         "bought": list(prices.bought) if prices.bought else None,
         "sold": list(prices.sold) if prices.sold else None,
         "bought_estimate": estimate.to_dict() if estimate else None,
-        "affordability": None if _private_finances(role) else _affordability(snap, *_buyer(), lst.city),
+        "affordability": None if _private_finances(role) else _affordability(snap, *_buyer(), lst.city,
+                                                                              rental=lst.deal == "rent"),
         "building_sales": building,
         "images": [img["url"] for img in get_listing_images(listing_id)],
         "links": _links(listing_id),
@@ -358,6 +358,8 @@ def _tabs(lst, snap, prices, estimate=None, building=None) -> dict:
     cfg, profile = _buyer()
     utilities = utilitycosts.estimate(snap, lst.city)
     cfg = utilitycosts.cfg_for(cfg, snap, lst.city)
+    if lst.deal == "rent":
+        return _rental_tabs(lst, snap, dom, cfg, profile, utilities)
     tabs = {
         "highlights": detailtabs.highlights(snap, dom),
         "utilities": detailtabs.utilities(snap),
@@ -385,6 +387,39 @@ def _tabs(lst, snap, prices, estimate=None, building=None) -> dict:
             snap, setup["default_offer"], detailtabs.down_payment_range(setup["default_offer"], cfg)[0],
             cfg, _rates(cfg, profile))
         tabs["offer"] = setup
+    return _compact(tabs)
+
+
+@app.get("/api/offers-board")
+def offers_board(_=Depends(require("peer"))):
+    """The Offers tab: every suggested offer, for buying and renting, ranked by the value score at
+    the offered price; with both looked at, each offer to buy set against renting."""
+    from listingtracker.db import get_first_image_urls
+    from listingtracker.offersboard import board
+    cfg, profile = _buyer()
+    return {"categories": [_compact_board(c) for c in board(cfg, profile, get_first_image_urls())]}
+
+
+def _compact_board(category: dict) -> dict:
+    return {**category, "offers": [_compact(h) for h in category["offers"]]}
+
+
+def _rental_tabs(lst, snap, dom, cfg, profile, utilities) -> dict:
+    """A rental's tabs: no offer, mortgage or budget, its own value score and monthly cost."""
+    from listingtracker import detailtabs, rentals, utilitycosts
+    tabs = {
+        "highlights": detailtabs.highlights(snap, dom),
+        "utilities": detailtabs.utilities(snap),
+        "utility_costs": utilitycosts.describe(utilities),
+        "commute": bool(profile and (profile.home_point() or profile.work_point())),
+    }
+    if snap.list_price:
+        tabs["value"] = rentals.value_tab(snap, cfg)
+        tabs["rent"] = {"rent": snap.list_price, "utilities": round(rentals.utilities(cfg)),
+                        "insurance": rentals.TENANT_INSURANCE,
+                        "monthly": round(rentals.monthly_cost(snap.list_price, cfg)),
+                        "qualifies": rentals.qualifies(snap.list_price, cfg),
+                        "share_pct": round(rentals.RENT_SHARE_OF_INCOME * 100)}
     return _compact(tabs)
 
 
@@ -781,7 +816,8 @@ def offer_suggestion_details(listing_id: int, price: float, down: Optional[float
 
 async def _set_offer(listing_id: int, request: Request, author_id: str) -> dict:
     from listingtracker import discussion
-    _listing_or_404(listing_id)
+    if _listing_or_404(listing_id).deal == "rent":
+        raise HTTPException(status_code=400, detail="A rental takes no offers: its rent is what it is")
     body = await _json_body(request)
     note = body.get("note") or ""
     if not isinstance(note, str):
@@ -833,6 +869,16 @@ PROFILE_FIELDS = (
     ("first_time_buyer", bool, None, None),
     ("main_rate_online", bool, None, None),
     ("price_ceiling", float, 0, 10_000_000),
+    ("pursue_buying", bool, None, None),
+    ("pursue_renting", bool, None, None),
+    ("compare_years", int, 1, 30),
+    ("trends_online", bool, None, None),
+    ("home_growth_pct", float, -10, 15),
+    ("invest_return_pct", float, 0, 15),
+    ("rent_growth_pct", float, 0, 15),
+    ("fee_growth_pct", float, 0, 15),
+    ("cost_growth_pct", float, 0, 15),
+    ("selling_cost_pct", float, 0, 15),
     ("monthly_allin_ceiling", float, 0, 50_000),
     ("monthly_allin_target", float, 0, 50_000),
     ("min_beds", int, 0, 10),
@@ -854,7 +900,15 @@ def _profile_view(profile, role: str) -> dict:
             "fields": {name: getattr(profile, name) for name, *_ in PROFILE_FIELDS},
             "rates": rate_options(profile, rate, profile.amortization_years),
             # The main rate's source when it follows the best rate found online
-            "rate_found": describe(found) or None}
+            "rate_found": describe(found) or None,
+            # Home value growth and rent increases from the trends found online, in percent a year
+            "trends_found": _trends_found()}
+
+
+def _trends_found() -> Optional[dict]:
+    from listingtracker import markettrends
+    typical = markettrends.typical()
+    return {"home_growth_pct": round(typical[0] * 100, 1), "rent_growth_pct": round(typical[1] * 100, 1)}         if typical else None
 
 
 def _rates_from(value) -> list[dict]:
@@ -917,6 +971,8 @@ async def update_buyer_profile(request: Request, role: str = Depends(require("ad
             if not low <= value <= high:
                 raise HTTPException(status_code=400, detail=f"{name} should be from {low} to {high}")
         setattr(profile, name, value)
+    if not profile.pursue_buying and not profile.pursue_renting:
+        raise HTTPException(status_code=400, detail="Look for homes to buy, to rent, or both")
     if "rates" in body:
         # The main rate is the one every listing's monthly cost and qualifying use
         profile.mortgage_rates = _rates_from(body["rates"])

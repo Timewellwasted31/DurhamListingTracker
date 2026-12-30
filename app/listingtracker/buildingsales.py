@@ -242,7 +242,7 @@ def refresh(progress: Optional[Callable[[int, int, str], None]] = None,
         return {"buildings": 0, "sales": 0,
                 "stopped": f"Paused after a block until {until:%b %d %H:%M}, to protect the account"}
 
-    listings = get_all_listings(active_only=True)
+    listings = [lst for lst in get_all_listings(active_only=True) if lst.deal != "rent"]  # homes for sale
     snapshots = get_all_latest_snapshots()
     checked = {b: get_state(STATE_CHECKED + b) or "" for b in _all_buildings(listings)}
     buildings = buildings_to_read(listings, snapshots, checked)

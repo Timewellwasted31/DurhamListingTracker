@@ -16,7 +16,7 @@ from listingtracker.adapters.base import clean_text
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS listings (
     date_added TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 1,
     favorited INTEGER NOT NULL DEFAULT 0,
-    user_notes TEXT NOT NULL DEFAULT ''
+    user_notes TEXT NOT NULL DEFAULT '',
+    deal TEXT NOT NULL DEFAULT 'sale'
 );
 
 CREATE TABLE IF NOT EXISTS snapshots (
@@ -315,6 +316,12 @@ def init_db() -> None:
                 conn.execute("UPDATE schema_version SET version = 7")
                 conn.commit()
                 logger.info("Migrated database to version 7")
+                current = 7
+            if current < 8:
+                _migrate_v7_to_v8(conn)
+                conn.execute("UPDATE schema_version SET version = 8")
+                conn.commit()
+                logger.info("Migrated database to version 8")
 
 
 def _migrate_v1_to_v2(conn: sqlite3.Connection) -> None:
@@ -375,6 +382,13 @@ def _migrate_v5_to_v6(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_comparables_favorite ON comparables(favorite_id);
     """)
     conn.commit()
+
+
+def _migrate_v7_to_v8(conn: sqlite3.Connection) -> None:
+    """A listing is a home for sale or one for rent (rentals are tracked when the profile rents)."""
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(listings)").fetchall()}
+    if "deal" not in existing:
+        conn.execute("ALTER TABLE listings ADD COLUMN deal TEXT NOT NULL DEFAULT 'sale'")
 
 
 def _migrate_v6_to_v7(conn: sqlite3.Connection) -> None:
@@ -666,7 +680,7 @@ def get_peer_stats(
             "SELECT s.list_price, s.sqft_min, s.sqft_max, s.listing_id "
             "FROM snapshots s "
             "JOIN listings l ON l.id = s.listing_id "
-            "WHERE l.city = ? AND s.beds = ? AND s.status = 'FOR_SALE' "
+            "WHERE l.city = ? AND s.beds = ? AND s.status = 'FOR_SALE' AND l.deal != 'rent' "
             "AND s.list_price > 0 AND (s.sqft_max > 0 OR s.sqft_min > 0) "
             "AND s.id = ("
             "  SELECT s2.id FROM snapshots s2 "
@@ -836,7 +850,7 @@ def cleanup_bad_listings(after_fetch: bool = False) -> int:
             "WHERE (l.address IS NULL OR l.address = '')" + grace + " "
             "AND NOT EXISTS ("
             "  SELECT 1 FROM snapshots s WHERE s.listing_id = l.id "
-            "  AND s.list_price IS NOT NULL AND s.list_price >= 10000"
+            "  AND s.list_price IS NOT NULL AND s.list_price >= (CASE WHEN l.deal = 'rent' THEN 300 ELSE 10000 END)"
             ")"
         ).fetchall()
         ids_to_delete.update(r["id"] for r in rows)
@@ -849,9 +863,11 @@ def cleanup_bad_listings(after_fetch: bool = False) -> int:
         ).fetchall()
         ids_to_delete.update(r["id"] for r in rows)
 
-        # Anomalous prices: delete the BAD SNAPSHOTS, not the listing
+        # Anomalous prices: delete the BAD SNAPSHOTS, not the listing (a rental's price is its
+        # monthly rent)
         conn.execute(
-            "DELETE FROM snapshots WHERE list_price > 0 AND list_price < 10000"
+            "DELETE FROM snapshots WHERE list_price > 0 AND list_price < 10000 "
+            "AND listing_id NOT IN (SELECT id FROM listings WHERE deal = 'rent')"
         )
 
         # Deduplicate: same normalized URL, keep the oldest (lowest id)
@@ -1023,7 +1039,15 @@ def _row_to_listing(row: sqlite3.Row) -> Listing:
         active=bool(row["active"]),
         favorited=bool(row["favorited"]) if "favorited" in keys else False,
         user_notes=row["user_notes"],
+        deal=(row["deal"] if "deal" in keys else None) or "sale",
     )
+
+
+def set_listing_deal(listing_id: int, deal: str) -> None:
+    """Mark a listing as a home for sale ("sale") or for rent ("rent")."""
+    with _connect() as conn:
+        conn.execute("UPDATE listings SET deal = ? WHERE id = ?", (deal, listing_id))
+        conn.commit()
 
 
 def save_listing_images(listing_id: int, urls: list[str], source: str = "") -> None:
@@ -1265,20 +1289,23 @@ def _passed_over_map() -> dict[str, str]:
     return value if isinstance(value, dict) else {}
 
 
-def pass_over(url: str) -> None:
+def pass_over(url: str, rental: bool = False) -> None:
     """Remembers a page that turned out not to be a home for sale (a rental, a lot), so searches
-    don't add it again for a while. A unit's page can come back for sale later, hence the limit."""
+    don't add it again for a while. A unit's page can come back for sale later, hence the limit.
+    A rental is marked as one ("<when>|rental"), for when the buyer starts looking at rentals."""
     now = datetime.utcnow()
     keep = {u: when for u, when in _passed_over_map().items()
             if when >= (now - timedelta(days=PASS_OVER_DAYS)).isoformat()}
-    keep[normalize_url(url)] = now.isoformat()
+    keep[normalize_url(url)] = now.isoformat() + ("|rental" if rental else "|other")
     set_state("passed_over", json.dumps(keep))
 
 
-def passed_over() -> set[str]:
-    """The pages passed over within the last PASS_OVER_DAYS days."""
+def passed_over(rentals_wanted: bool = False) -> set[str]:
+    """The pages passed over within the last PASS_OVER_DAYS days. When rentals are wanted, only
+    the pages known not to be rentals (those passed over before the reason was kept may be)."""
     since = (datetime.utcnow() - timedelta(days=PASS_OVER_DAYS)).isoformat()
-    return {u for u, when in _passed_over_map().items() if when >= since}
+    return {u for u, when in _passed_over_map().items()
+            if when >= since and not (rentals_wanted and not when.endswith("|other"))}
 
 
 def update_image_local_path(image_id: int, local_path: str) -> None:

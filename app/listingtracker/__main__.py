@@ -90,6 +90,8 @@ def main() -> None:
     window.show()
     from listingtracker.mortgagerates import refresh_in_background as rates_in_background
     rates_in_background(_rates_changed)  # the main mortgage rate can follow the best found online
+    from listingtracker.markettrends import refresh_in_background as trends_in_background
+    trends_in_background()  # home price and rent trends, for the Offers tab's best and worst cases
     phone = start_phone_server()
     exit_code = app.exec()
     if phone:

@@ -15,10 +15,12 @@ from urllib.parse import urlparse
 
 from listingtracker.paths import HTML_CACHE_DIR
 from listingtracker.models import Listing, Snapshot, Status
+from listingtracker.profiles import rentals_wanted
 from listingtracker.db import (
     add_snapshot,
     delete_listing,
     pass_over,
+    set_listing_deal,
     listings_with_mls,
     add_listing_link,
     move_listing_links,
@@ -285,16 +287,27 @@ def fetch_listing(
 
         parsed = clean_parsed(adapter.parse(html, url=listing.url))
 
-        not_for_sale = ("a rental" if parsed.get("is_rental")
+        # A rental is kept, as one, when the buyer looks at homes for rent too
+        rental = bool(parsed.get("is_rental"))
+        keep_rental = rental and (getattr(listing, "deal", "sale") == "rent" or rentals_wanted())
+        not_for_sale = ("a rental" if rental and not keep_rental
                         else "not a home" if not_a_home(parsed.get("property_type")) else None)
         if not_for_sale:
             logger.info("Skipping %s, %s (%s)", listing.url, not_for_sale, parsed.get("property_type"))
 
             def drop():
                 delete_listing(listing.id)
-                pass_over(listing.url)  # and searches leave it alone for a while
+                pass_over(listing.url, rental=rental)  # and searches leave it alone for a while
             write(drop)
             return None, []
+        if keep_rental:
+            # Its price is the monthly rent; a tenant pays no condo fee or property tax (a
+            # site's "tax" on a rental is the rent again)
+            parsed["taxes_annual"] = None
+            parsed["maintenance_fee"] = None
+            if getattr(listing, "deal", "sale") != "rent":
+                listing.deal = "rent"
+                write(lambda: set_listing_deal(listing.id, "rent"))
 
         # A home also on other sites: one copy is kept, so the same unit doesn't appear once per
         # site. A better site's copy (SITE_PREFERENCE) wins over one just found; a favourite, a
