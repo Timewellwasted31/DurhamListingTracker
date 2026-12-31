@@ -1372,6 +1372,8 @@ class MainWindow(QMainWindow):
                 )
                 vscore = vm.score or 0.0
 
+            if qualifies_only and short:
+                continue  # a favourite under the needs still shows in the list, but doesn't qualify
             if qualifies_only and snap and not lastcheck.can_buy(snap.status):
                 continue  # sold or withdrawn: there's nothing to buy
             if qualifies_only and snap and snap.list_price and deal == "rent":
@@ -1576,6 +1578,9 @@ class MainWindow(QMainWindow):
                     selected_row = self.listing_list.count() - 1
                 count += 1
 
+        if qualifies_only and not count and not below_only and profile:
+            self._add_relax_items(deal, profile)
+
         text = f"{count} listing{'s' if count != 1 else ''}"
         if below_hidden:
             text += f"  ({below_hidden} below your needs hidden)"
@@ -1589,6 +1594,41 @@ class MainWindow(QMainWindow):
         target_row = selected_row if selected_row is not None else first_listing_row
         if target_row is not None:
             self.listing_list.setCurrentRow(target_row)
+
+    def _add_relax_items(self, deal: str, profile) -> None:
+        """Nothing qualifies: the smallest changes to the profile that would let homes in, with
+        how many each lets in (qualifyhelp), shown in the list's place. They're changed in the
+        profile editor."""
+        from listingtracker import qualifyhelp
+        found = qualifyhelp.for_listings(self._listings_cache, self._listing_snapshots, self.finance_cfg, profile,
+                                         deal, favorites=self.filter_favorites.isChecked())
+        what = "rentals" if deal == "rent" else "homes for sale"
+        lines = [("Nothing qualifies yet", "#81d4fa", True)]
+        if found["suggestions"]:
+            lines.append((f"None of the {what} meets every need, must-have and limit in your profile.\n"
+                          "Changing one of these (Profile: Edit, at the top) would let some in:", "#9898b8", False))
+            for s in found["suggestions"]:
+                n = s["count"]
+                lines.append(("\n".join(c["text"] for c in s["changes"]) + f"\n  Lets in {n} home{'s' if n != 1 else ''}",
+                              "#e8e8f0", False))
+        elif found["considered"]:
+            lines.append((f"No change to your profile's needs, must-haves or limits would let any of the {what} in.",
+                          "#9898b8", False))
+        if found["income"]:
+            n = found["income"]
+            lines.append((f"{n} home{'s' if n != 1 else ''} meet{'s' if n == 1 else ''} everything in your profile, but "
+                          + ("a landlord would likely want more income." if deal == "rent"
+                             else "you likely wouldn't qualify for the mortgage."), "#9898b8", False))
+        for text, colour, bold in lines:
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, None)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setForeground(QColor(colour))
+            if bold:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+            self.listing_list.addItem(item)
 
     def _on_listing_selected(self, row: int):
         if row < 0:

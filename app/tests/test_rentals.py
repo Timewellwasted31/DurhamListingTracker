@@ -250,3 +250,36 @@ def test_a_home_that_qualifies_still_has_to_meet_the_must_haves_and_ceilings():
     assert misses(replace(rental, ensuite_laundry="Yes"), profile, "rent", 1_475, 1_505) == []
     studio = replace(rental, beds=0, ensuite_laundry="Yes", parking="None")
     assert misses(studio, profile, "rent", 1_475, 2_200) == ["No parking", "$2,200/mo all-in, over your $2,101 most a month"]
+
+
+def test_when_nothing_qualifies_it_suggests_the_least_changes_that_let_homes_in():
+    # each home in view held to what it would take; the least change per setting first, with
+    # how many homes each lets in; a room or the income can't be changed in the profile
+    from listingtracker import qualifyhelp
+    profile = BuyerProfile(min_sqft=500, min_beds=2, min_baths=1, parking_required=True, laundry_insuite=True,
+                           monthly_allin_ceiling=2_100, pursue_renting=True)
+    home = Snapshot(listing_id=1, list_price=1_500, beds=2, baths=1, sqft_min=700, parking="1 space",
+                    ensuite_laundry="Yes", status=Status.FOR_SALE)
+    one_bed = replace(home, beds=1)
+    no_laundry = replace(home, ensuite_laundry="No")
+    room = replace(home, portion="Room in a shared home")
+    fits = lambda monthly=1_900, qualifies=True: {"monthly": monthly, "qualifies": qualifies}  # noqa: E731
+    homes = [qualifyhelp.blocks(one_bed, profile, "rent", fits()),
+             qualifyhelp.blocks(one_bed, profile, "rent", fits(2_153)),
+             qualifyhelp.blocks(no_laundry, profile, "rent", fits()),
+             qualifyhelp.blocks(room, profile, "rent", fits()),
+             qualifyhelp.blocks(home, profile, "rent", fits(qualifies=False)),
+             qualifyhelp.blocks(replace(home, status=Status.SOLD), profile, "rent", {"monthly": 1_900})]
+    assert homes[0] == ({"min_beds": 1}, None) and homes[1] == ({"min_beds": 1, "monthly_allin_ceiling": 2_153}, None)
+    assert homes[3][1] == "room" and homes[4] == ({}, "income") and homes[5] is None
+    found = qualifyhelp.suggest(homes, profile, can_apply=True)
+    shown = [([c["text"] for c in s["changes"]], s["count"], s["apply"]) for s in found["suggestions"]]
+    assert shown == [
+        (["In-suite laundry: not required"], 1, {"laundry_insuite": False}),
+        (["Bedrooms (at least): 1 (now 2)"], 1, {"min_beds": 1}),
+        (["Bedrooms (at least): 1 (now 2)", "Most per month, all-in: $2,160 (now $2,100)"], 2,
+         {"min_beds": 1, "monthly_allin_ceiling": 2_160.0}),
+    ]
+    assert found["income"] == 1 and found["considered"] == 5
+    # only an Admin's phone saves a change; the fee per sqft is set on the computer
+    assert all(s["apply"] is None for s in qualifyhelp.suggest(homes, profile)["suggestions"])

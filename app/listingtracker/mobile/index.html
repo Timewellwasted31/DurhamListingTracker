@@ -600,6 +600,17 @@ button.detail-link { width: 100%; border: none; font: inherit; font-weight: 600;
 @keyframes spin { to { transform: rotate(360deg); } }
 .empty-state { text-align: center; padding: 60px 20px; color: var(--text2); }
 .empty-state .icon { font-size: 48px; margin-bottom: 12px; }
+/* Nothing qualifies: the changes to the profile that would let homes in */
+.relax { text-align: left; margin-top: 18px; }
+.relax-intro { font-size: 14px; color: var(--text2); margin-bottom: 12px; line-height: 1.4; }
+.relax-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 12px 14px; margin-bottom: 10px; display: flex; align-items: center; gap: 12px; }
+.relax-text { flex: 1; color: var(--text); font-size: 14px; line-height: 1.4; }
+.relax-count { color: var(--green); font-size: 13px; margin-top: 4px; }
+.relax-item button { padding: 8px 14px; background: var(--accent); color: #fff; border: none;
+  border-radius: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.relax-item button:disabled { opacity: .6; }
+.relax-note { font-size: 13px; color: var(--text2); margin-top: 6px; line-height: 1.4; }
 .retry-btn {
   margin-top: 16px; padding: 10px 24px; background: var(--accent); color: #fff;
   border: none; border-radius: 8px; font-size: 14px; cursor: pointer;
@@ -1625,11 +1636,13 @@ function countFavorites() {
   return listings.reduce((n, l) => n + (l.favorited ? 1 : 0), 0);
 }
 
-// Qualifies: the buyer would qualify, and it meets every must-have and ceiling in the profile,
-// as the Offers tab holds homes to them ("misses": what it falls short of)
+// Qualifies: the buyer would qualify, and it meets every need, must-have and ceiling in the
+// profile, as the Offers tab holds homes to them ("below_needs" and "misses": what it falls short
+// of); a favourite under the needs still shows in the list, but doesn't qualify
+const fitsProfile = l => !l.misses && !l.below_needs;
 const QUAL_TESTS = {
-  yes: l => l.qualifies === true && !l.misses,
-  no: l => l.qualifies === false || (l.qualifies === true && !!l.misses),
+  yes: l => l.qualifies === true && fitsProfile(l),
+  no: l => l.qualifies === false || (l.qualifies === true && !fitsProfile(l)),
   pos: l => !!l.pos,
   below: l => !!l.below_needs,
 };
@@ -1698,7 +1711,7 @@ function visibleListings() {
 }
 
 function qualBadge(l) {
-  if (l.qualifies === true && l.misses) return '<span class="badge no-qualify">Doesn\'t fit</span>';
+  if (l.qualifies === true && !fitsProfile(l)) return '<span class="badge no-qualify">Doesn\'t fit</span>';
   if (l.qualifies === true) return '<span class="badge qualifies">Qualifies</span>';
   if (l.qualifies === false) return '<span class="badge no-qualify">Doesn\'t qualify</span>';
   return '';
@@ -1729,7 +1742,11 @@ function renderListings() {
   const shown = visibleListings();
   const container = $('listingsContainer');
   if (shown.length === 0) {
-    container.innerHTML = '<div class="empty-state"><div class="icon">&#x1F3E0;</div><p>No listings found</p></div>';
+    const asked = currentFilter.qual === 'yes' && buyer.can_qualify;
+    container.innerHTML = `<div class="empty-state"><div class="icon">&#x1F3E0;</div><p>${asked ? 'Nothing qualifies yet' : 'No listings found'}</p>`
+      + (asked ? '<div class="relax" id="relaxBox"><div class="loading"><div class="spinner"></div> Looking for changes that would help...</div></div>' : '')
+      + '</div>';
+    if (asked) loadRelax();
     return;
   }
 
@@ -1771,6 +1788,63 @@ function renderListings() {
         </div>
       </div>`;
   }).join('');
+}
+
+// ------ Nothing qualifies: what to change in the profile ------
+// The computer holds each home in view to the profile and finds the smallest changes to the
+// needs, must-haves and ceilings that would let some in, with how many each lets in. An Admin's
+// phone saves one with a tap; the list then follows the new profile.
+let relaxShown = [];
+let relaxAsk = 0;  // only the latest answer is shown, when the filters change while it's asked
+
+async function loadRelax() {
+  const ask = ++relaxAsk;
+  const params = new URLSearchParams({ deal: activeDeal() });
+  for (const city of currentFilter.cities) params.append('city', city);
+  if (currentFilter.favOnly) params.set('favorites', 'true');
+  let data;
+  try {
+    data = await apiFetch('/api/qualify-suggestions?' + params);
+  } catch(e) {
+    data = null;
+  }
+  const box = $('relaxBox');
+  if (ask !== relaxAsk || !box) return;
+  if (!data) { box.innerHTML = '<div class="relax-note">Couldn\'t look for changes that would help.</div>'; return; }
+  relaxShown = data.suggestions || [];
+  const homes = n => `${n} home${n === 1 ? '' : 's'}`;
+  const where = isRent({ deal: activeDeal() }) ? 'rentals' : 'homes for sale';
+  let html = relaxShown.length
+    ? `<div class="relax-intro">None of the ${where} shown meets every need, must-have and limit in your profile. Changing one of these would let some in:</div>`
+      + relaxShown.map((s, i) => `<div class="relax-item"><div class="relax-text">${s.changes.map(c => escHtml(c.text)).join('<br>')}`
+        + `<div class="relax-count">Lets in ${homes(s.count)}</div></div>`
+        + (s.apply ? `<button onclick="applyRelax(${i}, this)">Change it</button>` : '') + '</div>').join('')
+      + (relaxShown.some(s => !s.apply) ? '<div class="relax-note">Some of these can only be changed in the profile on the computer.</div>' : '')
+    : `<div class="relax-intro">${data.considered ? `No change to your profile's needs, must-haves or limits would let any of the ${where} shown in.` : `There are no ${where} here to look at.`}</div>`;
+  if (data.income) {
+    html += `<div class="relax-note">${homes(data.income)} meet${data.income === 1 ? 's' : ''} everything in your profile, but `
+      + (activeDeal() === 'rent' ? 'a landlord would likely want more income.' : 'you likely wouldn\'t qualify for the mortgage.') + '</div>';
+  }
+  box.innerHTML = html;
+}
+
+async function applyRelax(i, btn) {
+  const s = relaxShown[i];
+  if (!s || !s.apply) return;
+  if (!confirm('Change your buyer profile?\n\n' + s.changes.map(c => c.text).join('\n'))) return;
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    await apiFetch('/api/profile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s.apply) });
+    profileData = null;
+    offerRatePick = null;
+    loadListings(true);  // qualifying follows the profile
+  } catch(e) {
+    btn.disabled = false;
+    btn.textContent = 'Change it';
+    alert(e.status === 403 ? 'Only an Admin\'s phone can change the profile.' : 'Couldn\'t save: ' + (e.message || e));
+  }
 }
 
 // ------ Filters ------

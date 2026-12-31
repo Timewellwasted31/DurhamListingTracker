@@ -26,25 +26,35 @@ def fit_issues(snap, profile, deal: str, price: float, monthly: Optional[float])
     """How a home at this price (an offer's, or its own) falls short of the buyer's profile: its
     needs (size, bedrooms, bathrooms), must-haves (parking, outdoor space, in-suite laundry), the
     price or rent ceiling, the most a month all-in, and the fee per sqft. [] when it fits."""
+    return [text for text, _field, _to in fit_items(snap, profile, deal, price, monthly)]
+
+
+def fit_items(snap, profile, deal: str, price: float, monthly: Optional[float]) -> list[tuple]:
+    """fit_issues, each as (phrase, the profile setting it falls short of, the value that setting
+    would need for the home to meet it); the setting is None when no setting changes it."""
     if not profile:
         return []
+    import math
     from listingtracker.finance import fee_per_sqft
-    from listingtracker.needs import shortfalls
-    out = list(shortfalls(snap, profile))
+    from listingtracker.needs import short_items
+    out = list(short_items(snap, profile))
     if profile.parking_required and _lacks(snap.parking):
-        out.append("No parking")
+        out.append(("No parking", "parking_required", False))
     if profile.outdoor_space_required and _lacks(snap.balcony, snap.outdoor_space):
-        out.append("No balcony or patio")
+        out.append(("No balcony or patio", "outdoor_space_required", False))
     if profile.laundry_insuite and _lacks(snap.ensuite_laundry):
-        out.append("No in-suite laundry")
+        out.append(("No in-suite laundry", "laundry_insuite", False))
     if deal != "rent":  # a rental is held to the most a month all-in, below
         if profile.price_ceiling and price > profile.price_ceiling:
-            out.append(f"Over your ${profile.price_ceiling:,.0f} price ceiling")
+            out.append((f"Over your ${profile.price_ceiling:,.0f} price ceiling", "price_ceiling",
+                        float(math.ceil(price))))
         fpsf = fee_per_sqft(snap.maintenance_fee or 0, snap.sqft_min, snap.sqft_max)
         if fpsf is not None and profile.fee_per_sqft_reject and fpsf > profile.fee_per_sqft_reject:
-            out.append(f"Fee ${fpsf:.2f}/sqft, over your ${profile.fee_per_sqft_reject:.2f}")
+            out.append((f"Fee ${fpsf:.2f}/sqft, over your ${profile.fee_per_sqft_reject:.2f}",
+                        "fee_per_sqft_reject", math.ceil(fpsf * 100) / 100))
     if monthly and profile.monthly_allin_ceiling and monthly > profile.monthly_allin_ceiling:
-        out.append(f"${monthly:,.0f}/mo all-in, over your ${profile.monthly_allin_ceiling:,.0f} most a month")
+        out.append((f"${monthly:,.0f}/mo all-in, over your ${profile.monthly_allin_ceiling:,.0f} most a month",
+                    "monthly_allin_ceiling", float(math.ceil(monthly))))
     return out
 
 

@@ -25,7 +25,7 @@ from dataclasses import asdict
 from typing import Optional
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi import FastAPI, HTTPException, Depends, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
@@ -251,10 +251,10 @@ def _affordability(snap, cfg, profile, city: str = "", rental: bool = False) -> 
     if not snap:
         return None
     out = _money(snap, cfg, city, rental)
-    if snap.list_price:  # the must-haves and ceilings it misses, as the Offers tab holds it to them
-        from listingtracker.offersboard import misses
-        out["misses"] = misses(snap, profile, "rent" if rental else "sale", snap.list_price,
-                               out.get("monthly")) or None
+    if snap.list_price:  # the needs, must-haves and ceilings it misses, as the Offers tab holds it to them
+        from listingtracker.offersboard import fit_issues
+        out["misses"] = fit_issues(snap, profile, "rent" if rental else "sale", snap.list_price,
+                                   out.get("monthly")) or None
     if rental:
         from listingtracker.rentals import RENT_SHARE_OF_INCOME
         if cfg.annual_income > 0:  # the most rent a landlord would likely take the buyer at
@@ -999,6 +999,21 @@ async def update_buyer_profile(request: Request, role: str = Depends(require("ad
         save_config(config)
     logger.info("Phone changed buyer profile %s", profile.name)
     return _profile_view(profile, role)
+
+
+@app.get("/api/qualify-suggestions")
+def qualify_suggestions(deal: str = "sale", city: list[str] = Query(default=[]), favorites: bool = False,
+                        role: str = Depends(require("peer"))):
+    """When nothing in view qualifies: the smallest changes to the profile that would let homes
+    in, with how many each lets in (qualifyhelp). An Admin's phone can save one with a tap."""
+    from listingtracker import qualifyhelp
+    from listingtracker.db import get_all_latest_snapshots, get_all_listings
+
+    if deal not in ("sale", "rent"):
+        raise HTTPException(status_code=400, detail="deal should be sale or rent")
+    cfg, profile = _buyer()
+    return qualifyhelp.for_listings(get_all_listings(active_only=True), get_all_latest_snapshots(), cfg, profile,
+                                    deal, city, favorites, can_apply=role == "admin")
 
 
 # ---------------------------------------------------------------------------
