@@ -81,7 +81,8 @@ def test_without_an_income_qualification_is_left_unsaid():
 
 def test_affordability_lists_the_max_price_and_deal_breakers():
     cfg = FinanceConfig(annual_income=90_000, down_payment_available=100_000)
-    profile = SimpleNamespace(name="Us", outdoor_space_required=False, parking_required=False,
+    profile = SimpleNamespace(name="Us", outdoor_space_required=False, parking_required=False, laundry_insuite=False,
+                              min_sqft=0, min_beds=0, min_baths=0,
                               price_ceiling=500_000, buffered_price_ceiling=lambda: 525_000,
                               fee_per_sqft_reject=1.0, monthly_allin_target=2500, monthly_allin_ceiling=3000)
     a = api._affordability(snap(600_000), cfg, profile)

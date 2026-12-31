@@ -1384,6 +1384,11 @@ class MainWindow(QMainWindow):
                     snap.taxes_annual or 0, snap.fee_includes or "", cfg
                 ):
                     continue
+            # Qualifying also means meeting the profile's must-haves and ceilings, as the Offers tab does
+            if qualifies_only and snap and snap.list_price and profile:
+                from listingtracker.offersboard import misses
+                if misses(snap, profile, deal, snap.list_price, mcc or None):
+                    continue
 
             if self.filter_pos.isChecked():
                 if not (snap and snap.power_of_sale):

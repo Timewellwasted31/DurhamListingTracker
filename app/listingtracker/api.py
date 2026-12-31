@@ -170,7 +170,7 @@ def list_listings(role: str = Depends(verify_api_key)):
     listings = get_all_listings(active_only=True)
     guesser = purchaseprice.type_guesser(listings, snapshots)
     cfg, profile = _buyer()
-    from listingtracker import discussion, needs
+    from listingtracker import discussion, needs, offersboard
     suggested = discussion.suggested_by()  # who else suggested an offer, on each listing
     offer_counts = discussion.offer_counts()  # how many suggested offers, everyone's
     cards = []
@@ -184,6 +184,10 @@ def list_listings(role: str = Depends(verify_api_key)):
         money = _money(snap, cfg, lst.city, rental=lst.deal == "rent")
         if _private_finances(role):
             money = {"pos": money.get("pos")}
+        elif snap and snap.list_price:  # what keeps it out of the Offers tab even when it qualifies
+            missed = offersboard.misses(snap, profile, lst.deal, snap.list_price, money.get("monthly"))
+            if missed:
+                card["misses"] = missed
         card.update(_compact(money))
         if suggested.get(lst.id):
             card["offers_by"] = suggested[lst.id]
@@ -247,6 +251,10 @@ def _affordability(snap, cfg, profile, city: str = "", rental: bool = False) -> 
     if not snap:
         return None
     out = _money(snap, cfg, city, rental)
+    if snap.list_price:  # the must-haves and ceilings it misses, as the Offers tab holds it to them
+        from listingtracker.offersboard import misses
+        out["misses"] = misses(snap, profile, "rent" if rental else "sale", snap.list_price,
+                               out.get("monthly")) or None
     if rental:
         from listingtracker.rentals import RENT_SHARE_OF_INCOME
         if cfg.annual_income > 0:  # the most rent a landlord would likely take the buyer at

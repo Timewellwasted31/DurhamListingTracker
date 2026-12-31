@@ -48,6 +48,14 @@ def fit_issues(snap, profile, deal: str, price: float, monthly: Optional[float])
     return out
 
 
+def misses(snap, profile, deal: str, price: float, monthly: Optional[float]) -> list[str]:
+    """fit_issues without the needs (size, bedrooms, bathrooms), which show as below the needs:
+    the must-haves and the ceilings a home that qualifies still has to meet."""
+    from listingtracker.needs import shortfalls
+    short = set(shortfalls(snap, profile))
+    return [issue for issue in fit_issues(snap, profile, deal, price, monthly) if issue not in short]
+
+
 def requirements(profile, deal: str = "sale") -> Optional[str]:
     """The profile's requirements in a line, for checking what the Offers tab holds homes to (a
     rental has no price ceiling: the most a month all-in limits it)."""

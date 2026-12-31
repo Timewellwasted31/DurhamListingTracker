@@ -237,3 +237,16 @@ def test_the_compared_rental_must_fit_the_profile(with_rental):
     sale = {c["deal"]: c for c in api.offers_board()["categories"]}["sale"]
     over = next(o for o in sale["offers"] if o["offer"]["price"] == 600_000)
     assert any("price ceiling" in i for i in over["issues"]) and any("most a month" in i for i in over["issues"])
+
+
+def test_a_home_that_qualifies_still_has_to_meet_the_must_haves_and_ceilings():
+    # what keeps a home that qualifies out of the Offers tab, without the needs (shown as below them)
+    from listingtracker.offersboard import misses
+    profile = BuyerProfile(min_sqft=500, min_beds=1, min_baths=1, parking_required=True, laundry_insuite=True,
+                           monthly_allin_ceiling=2_101, pursue_renting=True)
+    rental = Snapshot(listing_id=1, list_price=1_475, beds=1, baths=1, sqft_min=500, sqft_max=599,
+                      parking="1 space", ensuite_laundry="No")
+    assert misses(rental, profile, "rent", 1_475, 1_505) == ["No in-suite laundry"]
+    assert misses(replace(rental, ensuite_laundry="Yes"), profile, "rent", 1_475, 1_505) == []
+    studio = replace(rental, beds=0, ensuite_laundry="Yes", parking="None")
+    assert misses(studio, profile, "rent", 1_475, 2_200) == ["No parking", "$2,200/mo all-in, over your $2,101 most a month"]

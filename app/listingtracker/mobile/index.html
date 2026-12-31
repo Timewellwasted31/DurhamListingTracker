@@ -1625,9 +1625,11 @@ function countFavorites() {
   return listings.reduce((n, l) => n + (l.favorited ? 1 : 0), 0);
 }
 
+// Qualifies: the buyer would qualify, and it meets every must-have and ceiling in the profile,
+// as the Offers tab holds homes to them ("misses": what it falls short of)
 const QUAL_TESTS = {
-  yes: l => l.qualifies === true,
-  no: l => l.qualifies === false,
+  yes: l => l.qualifies === true && !l.misses,
+  no: l => l.qualifies === false || (l.qualifies === true && !!l.misses),
   pos: l => !!l.pos,
   below: l => !!l.below_needs,
 };
@@ -1696,6 +1698,7 @@ function visibleListings() {
 }
 
 function qualBadge(l) {
+  if (l.qualifies === true && l.misses) return '<span class="badge no-qualify">Doesn\'t fit</span>';
   if (l.qualifies === true) return '<span class="badge qualifies">Qualifies</span>';
   if (l.qualifies === false) return '<span class="badge no-qualify">Doesn\'t qualify</span>';
   return '';
@@ -1754,7 +1757,7 @@ function renderListings() {
             ? formatPrice(l.sold[1]) + (isRent(l) ? '<span class="per">/mo</span>' : '') + `<span class="bought">${isRent(l) ? 'Rented' : 'Sold'} ${formatDate(l.sold[0])}</span>`
             : isRent(l) ? (l.price ? rentPrice(l.price) : 'No rent')
             : (l.price ? formatPrice(l.price) : 'No price') + boughtTag(l.bought, l.bought_est)}</div>
-          ${l.below_needs ? `<div class="card-below">${l.below_needs.map(escHtml).join('<br>')}</div>` : ''}
+          ${l.below_needs || l.misses ? `<div class="card-below">${[...(l.below_needs || []), ...(l.misses || [])].map(escHtml).join('<br>')}</div>` : ''}
           ${l.change && l.change.changes.length ? `<div class="card-change">${l.change.changes.map(escHtml).join('<br>')}</div>` : ''}
           <div class="card-badges">
             ${l.change ? `<span class="badge changed">${l.change.label === 'NEW' ? 'New' : 'Changed'}</span>` : ''}
@@ -2920,14 +2923,23 @@ function drawCommuteMap(el, c) {
   el.insertAdjacentHTML('beforeend', `<svg width="${W}" height="${H}">${line(c.from_home, HOME_COLOR, true)}${line(c.to_work, WORK_COLOR)}${places.map(dot).join('')}</svg>`);
 }
 
+// Qualifies, or not; one the buyer would qualify for that misses a must-have or ceiling in the
+// profile doesn't fit, with what it misses
+function fitHead(qualifies, misses) {
+  if (qualifies === true && misses) return `<div class="afford-head no">&#10007; Doesn't fit your profile</div>
+    <div class="afford-note">You'd qualify, but: ${misses.map(escHtml).join('; ')}.</div>`;
+  if (qualifies === true) return '<div class="afford-head yes">&#10003; Qualifies</div>';
+  if (qualifies === false) return '<div class="afford-head no">&#10007; Doesn\'t qualify</div>';
+  return '';
+}
+
 // Whether the buyer qualifies at the asking price, as the desktop works it out (GDS/TDS at the
 // stress-test rate, with the active profile's finances)
 function renderAffordability(a) {
   if (!a || (a.qualifies == null && !a.monthly)) return '';
   let head = '';
   if (a.deal_breakers) head = `<div class="afford-head no">Deal breaker: ${escHtml(a.deal_breakers[0])}</div>`;
-  else if (a.qualifies === true) head = '<div class="afford-head yes">&#10003; Qualifies</div>';
-  else if (a.qualifies === false) head = '<div class="afford-head no">&#10007; Doesn\'t qualify</div>';
+  else head = fitHead(a.qualifies, a.misses);
   const items = [
     ['Monthly all-in', a.monthly && formatPrice(a.monthly) + '/mo'],
     ['Max qualifying price', a.max_price && formatPrice(a.max_price)],
@@ -2950,8 +2962,7 @@ function renderAffordability(a) {
 function renderRent(r, a) {
   if (!r) return '';
   const row = (key, value, cls = '') => `<tr class="${cls}"><td class="key">${key}</td><td>${value}</td></tr>`;
-  const head = r.qualifies === true ? '<div class="afford-head yes">&#10003; Qualifies</div>'
-    : r.qualifies === false ? '<div class="afford-head no">&#10007; Doesn\'t qualify</div>' : '';
+  const head = fitHead(r.qualifies, a && a.misses);
   return `<div class="section-title">Monthly cost</div>
     <table class="fig-table">
       ${row('Rent', money(r.rent))}
