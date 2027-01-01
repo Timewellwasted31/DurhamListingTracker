@@ -116,3 +116,25 @@ def test_with_the_desktop_open_the_window_switches_profiles(ops, profile_files, 
     ops.attach(asked.append)
     api.set_profile("Shayne — Durham")
     assert asked == ["profile:Shayne — Durham"]
+
+
+def test_progress_never_shows_more_done_than_there_is_to_do(ops):
+    ops.started("search", total=112)
+    ops.progress(113, 112, "Building 2/10")
+    assert ops.status()["current"] == 112
+
+
+def test_a_search_counts_the_sitemap_sites_pages_once(monkeypatch):
+    # the sitemap sites' search pages were added once per site, and steps after the last page
+    # reported one more than the pages there are ("113/112")
+    from listingtracker import fetcher, sitemap
+    monkeypatch.setattr(sitemap, "discover_from_sitemaps", lambda sites, cities, progress_callback=None, cancel_check=None: (
+        progress_callback("Fetching sitemaps..."),
+        {"condos.ca": ["https://condos.ca/oshawa/x/unit-1-E1"], "wahi.com": ["https://wahi.com/ca/en/x/1"]})[1])
+    monkeypatch.setattr(fetcher, "tracked_mls_numbers", lambda: set())
+    searches = [{"site": site, "city": "Oshawa", "url": f"https://{site}/search/{i}", "description": site}
+                for site, i in (("condos.ca", 1), ("condos.ca", 2), ("wahi.com", 1))]
+    seen = []
+    fetcher.search_and_discover(searches, progress_callback=lambda i, total, desc: seen.append((i, total)))
+    assert seen and all(0 <= i < total == 3 for i, total in seen)  # shown as i + 1 of total
+    assert seen[-1] == (2, 3)

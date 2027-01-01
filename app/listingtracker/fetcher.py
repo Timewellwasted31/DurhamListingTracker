@@ -727,8 +727,8 @@ def _search_one_site(
                             if progress_callback and progress_lock:
                                 with progress_lock:
                                     bname = bp_url.rsplit("/", 1)[-1]
-                                    progress_callback(
-                                        done_count[0], total,
+                                    progress_callback(  # the page it's on, counted from 0, as for search pages
+                                        max(done_count[0] - 1, 0), total,
                                         f"Building {bi+1}/{len(new_buildings)}: {bname}",
                                     )
                             time.sleep(random.uniform(3, 7) * slow)
@@ -797,7 +797,7 @@ def search_and_discover(
                 def _sm_progress(desc):
                     if progress_callback and progress_lock:
                         with progress_lock:
-                            progress_callback(done_count[0], total, desc)
+                            progress_callback(max(done_count[0] - 1, 0), total, desc)
                 return discover_from_sitemaps(
                     sitemap_sites, all_cities,
                     progress_callback=_sm_progress,
@@ -822,19 +822,19 @@ def search_and_discover(
             try:
                 result = f.result()
                 if label == "sitemap":
-                    for site, urls in result.items():
+                    for urls in result.values():
                         discovered.update(urls)
-                        # Advance progress for the sitemap sites' search URLs
-                        sitemap_url_count = sum(len(by_site.get(s, [])) for s in sitemap_sites)
-                        if progress_callback and progress_lock:
-                            with progress_lock:
-                                done_count[0] += sitemap_url_count
-                                progress_callback(
-                                    done_count[0], total,
-                                    f"Sitemaps: {sum(len(u) for u in result.values())} listings found",
-                                )
-                        logger.info("Sitemap discovery: %d URLs across %d sites",
-                                    sum(len(u) for u in result.values()), len(result))
+                    # The sitemap sites' search pages are done: counted once, however many sites
+                    sitemap_url_count = sum(len(by_site.get(s, [])) for s in sitemap_sites)
+                    if progress_callback and progress_lock:
+                        with progress_lock:
+                            done_count[0] += sitemap_url_count
+                            progress_callback(
+                                max(done_count[0] - 1, 0), total,
+                                f"Sitemaps: {sum(len(u) for u in result.values())} listings found",
+                            )
+                    logger.info("Sitemap discovery: %d URLs across %d sites",
+                                sum(len(u) for u in result.values()), len(result))
                 else:
                     discovered.update(result)
                     logger.info("Site %s contributed %d URLs", label, len(result))

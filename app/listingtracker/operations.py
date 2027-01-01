@@ -48,6 +48,8 @@ class Operations:
     def progress(self, current: int, total: int, text: str) -> None:
         with self._lock:
             if self._running:
+                if total and current > total:  # never more done than there is to do
+                    current = total
                 self._current, self._total, self._text = current, total, text
 
     def finished(self, message: str, ok: bool = True) -> None:

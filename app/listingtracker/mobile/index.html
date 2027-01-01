@@ -1563,7 +1563,8 @@ function renderDealChips() {
   const both = buyer.renting && buyer.buying !== false;
   $('dealGroup').style.display = both ? '' : 'none';
   if (!both) { el.innerHTML = ''; return; }
-  const n = deal => allListings.filter(l => dealOf(l) === deal).length;
+  // What tapping it shows: that deal's homes under the other filters, in every city
+  const n = deal => allListings.filter(l => dealOf(l) === deal && passesFav(l) && passesQual(l) && !hiddenSold(l)).length;
   el.innerHTML = [['sale', 'Buying'], ['rent', 'Renting']].map(([deal, label]) =>
     `<div class="chip${activeDeal() === deal ? ' active' : ''}" onclick="filterDeal('${deal}')">${label} (${n(deal)})</div>`).join('');
 }
@@ -1657,7 +1658,7 @@ const passesQual = l => passesQualKey(l, currentFilter.qual);
 // Each row's counts follow the other filters, so a chip's number is what tapping it shows
 function renderChips() {
   const counts = {};
-  for (const l of listings.filter(l => passesFav(l) && passesQual(l))) counts[cityOf(l)] = (counts[cityOf(l)] || 0) + 1;
+  for (const l of listings.filter(l => passesFav(l) && passesQual(l) && !hiddenSold(l))) counts[cityOf(l)] = (counts[cityOf(l)] || 0) + 1;
   for (const city of currentFilter.cities) counts[city] = counts[city] || 0;  // keep them tappable
   const picked = city => city ? currentFilter.cities.includes(city) : !currentFilter.cities.length;
   const cityChip = (city, label) =>
@@ -1667,7 +1668,7 @@ function renderChips() {
     .map(([city, n]) => cityChip(city, `${escHtml(city)} (${n})`))
     .join('');
 
-  const pool = listings.filter(l => passesFav(l) && passesCity(l));
+  const pool = listings.filter(l => passesFav(l) && passesCity(l) && !hiddenSold(l));
   const n = key => pool.filter(l => passesQualKey(l, key)).length;
   const qualChip = (key, label, cls = '') =>
     `<div class="chip ${cls}${key === currentFilter.qual ? ' active' : ''}" data-qual="${key || ''}" onclick="filterQual(this)">${label}</div>`;
@@ -1703,10 +1704,12 @@ const SORTS = {
 // Sorting by price, monthly cost or value is for homes one can buy: sold ones are left out
 const HIDES_SOLD = new Set(['price', 'price_desc', 'monthly', 'value']);
 
+// (the chips' counts leave them out too, so each number is what tapping it shows)
+const hiddenSold = l => HIDES_SOLD.has(currentFilter.sort) && isSold(l);
+
 function visibleListings() {
-  const hideSold = HIDES_SOLD.has(currentFilter.sort);
   return listings
-    .filter(l => passesFav(l) && passesCity(l) && passesQual(l) && !(hideSold && isSold(l)))
+    .filter(l => passesFav(l) && passesCity(l) && passesQual(l) && !hiddenSold(l))
     .sort(SORTS[currentFilter.sort] || SORTS.date);
 }
 

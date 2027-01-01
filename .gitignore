@@ -11,6 +11,8 @@ browser/
 # PyInstaller build output
 app/dist/
 app/build/
+app/dist_new/
+app/build_new/
 build/
 
 # Stray logs
