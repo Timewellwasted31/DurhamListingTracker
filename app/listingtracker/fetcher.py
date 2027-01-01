@@ -23,7 +23,8 @@ from listingtracker.db import (
     set_listing_deal,
     listings_with_mls,
     add_listing_link,
-    move_listing_links,
+    keep_order,
+    merge_listing,
     replaceable,
     site_rank,
     tracked_mls_numbers,
@@ -310,23 +311,23 @@ def fetch_listing(
                 write(lambda: set_listing_deal(listing.id, "rent"))
 
         # A home also on other sites: one copy is kept, so the same unit doesn't appear once per
-        # site. A better site's copy (SITE_PREFERENCE) wins over one just found; a favourite, a
-        # listing with notes or one tracked from before always stays.
+        # site. A better site's copy (SITE_PREFERENCE) takes over only from copies just found
+        # that no one has touched; a home tracked from before, a favourite or one with notes
+        # stays, and this page becomes its link.
         if parsed.get("mls_number") and prev is None:
             others = listings_with_mls(parsed["mls_number"], other_than=listing.id)
-            if any(site_rank(o["site"]) <= site_rank(listing.site) for o in others):
-                kept = min(others, key=lambda o: site_rank(o["site"]))
+            if others and not all(replaceable(o) and site_rank(o["site"]) > site_rank(listing.site)
+                                  for o in others):
+                kept = min(others, key=keep_order)
                 logger.info("%s is MLS %s, already tracked from %s; not added twice", listing.url,
                             parsed["mls_number"], kept["site"])
                 delete_listing(listing.id)
                 add_listing_link(kept["id"], listing.site, listing.url)  # "View on" offers it
                 return None, []
             for o in others:
-                if replaceable(o):
-                    logger.info("%s is MLS %s; it replaces the copy just found on %s",
-                                listing.url, parsed["mls_number"], o["site"])
-                    move_listing_links(o["id"], listing.id)
-                    delete_listing(o["id"])
+                logger.info("%s is MLS %s; it replaces the copy just found on %s",
+                            listing.url, parsed["mls_number"], o["site"])
+                merge_listing(o["id"], listing.id)
 
         if parsed.get("address"):
             listing.address = parsed["address"]

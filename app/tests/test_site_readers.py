@@ -189,17 +189,22 @@ def test_search_passes_over_listings_elsewhere_over_budget_or_already_tracked(mo
     assert reader.asked == [base, base + "/page-2", base + "/page-3"]
 
 
-def test_a_strata_copy_replaces_one_just_found_on_another_site(monkeypatch):
+@pytest.mark.parametrize("liked", [False, True])
+def test_a_strata_copy_replaces_one_just_found_on_another_site(monkeypatch, liked):
+    # but not a favourite (nor one with notes, or tracked from before): it stays, and this page
+    # becomes its link, so the home isn't listed twice
     from datetime import datetime
-    deleted = []
+    deleted, merged, linked = [], [], []
     now = datetime.utcnow().isoformat()
     monkeypatch.setattr(fetcher, "_check_robots", lambda *a: True)
     monkeypatch.setattr(fetcher.time, "sleep", lambda s: None)
     monkeypatch.setattr(fetcher, "get_latest_snapshot", lambda lid: None)
     monkeypatch.setattr(fetcher, "listings_with_mls", lambda mls, other_than: [
         {"id": 9, "site": "condos.ca", "favorited": 0, "user_notes": "", "date_added": now},
-        {"id": 3, "site": "rew.ca", "favorited": 1, "user_notes": "", "date_added": now}])  # a favourite stays
+        {"id": 3, "site": "rew.ca", "favorited": int(liked), "user_notes": "", "date_added": now}])
     monkeypatch.setattr(fetcher, "delete_listing", deleted.append)
+    monkeypatch.setattr(fetcher, "merge_listing", lambda a, b: merged.append((a, b)))
+    monkeypatch.setattr(fetcher, "add_listing_link", lambda *a: linked.append(a))
     for name in ("update_listing", "save_price_history", "save_past_sales", "save_area_sales", "save_listing_images"):
         monkeypatch.setattr(fetcher, name, lambda *a, **k: None)
     monkeypatch.setattr(fetcher, "add_snapshot", lambda snap: 1)
@@ -215,7 +220,11 @@ def test_a_strata_copy_replaces_one_just_found_on_another_site(monkeypatch):
                                                "address": "1 A St"}
     listing = Listing(id=40, url="https://strata.ca/oshawa/a-condos/unit-1", site="strata.ca")
     snap, _ = fetcher.fetch_listing(listing, FakeReader({listing.url: "x" * 3000}), Strata())
-    assert snap is not None and deleted == [9]
+    if liked:
+        assert snap is None and deleted == [40] and merged == []
+        assert linked == [(3, "strata.ca", listing.url)]
+    else:
+        assert snap is not None and deleted == [] and merged == [(9, 40), (3, 40)]
 
 
 def test_a_home_already_tracked_from_another_site_is_not_added_twice(monkeypatch):
@@ -268,8 +277,10 @@ def test_a_home_found_on_two_sites_in_one_search_is_kept_once(temp_db):
     condos_new = tracked("https://condos.ca/oshawa/z/unit-9-E3", "condos.ca", "E3")
     strata_new = tracked("https://strata.ca/oshawa/z/unit-9", "strata.ca", "E3")
     noted = tracked("https://www.rew.ca/properties/9-z-st-oshawa-on", "rew.ca", "E3")
-    old_strata = tracked("https://strata.ca/oshawa/x/unit-5", "strata.ca", "E1", days_ago=30)
-    old_condos = tracked("https://condos.ca/oshawa/x/unit-5-E1", "condos.ca", "E1", days_ago=20)
+    old_condos = tracked("https://condos.ca/oshawa/x/unit-5-E1", "condos.ca", "E1", days_ago=30)
+    old_strata = tracked("https://strata.ca/oshawa/x/unit-5", "strata.ca", "E1", days_ago=20)
+    db.add_snapshot(Snapshot(listing_id=old_condos, fetched_at="2026-11-25T00:00:00", status=Status.FOR_SALE,
+                             list_price=399000.0))  # the longer history
     first = tracked("https://strata.ca/oshawa/y/unit-6", "strata.ca", "E2")
     liked = tracked("https://www.zolo.ca/oshawa-real-estate/y/6", "zolo.ca", "E2", favourite=True)
     with db._connect() as conn:
@@ -278,10 +289,42 @@ def test_a_home_found_on_two_sites_in_one_search_is_kept_once(temp_db):
     db.cleanup_bad_listings(after_fetch=True)
     kept = {lst.id for lst in db.get_all_listings(active_only=False)}
     assert zolo in kept and rew not in kept  # the better site's copy, whichever was found first
-    assert strata_new in kept and condos_new not in kept  # Strata carries the building's sales
-    assert noted in kept  # one with notes is never removed
-    assert {old_strata, old_condos} <= kept  # duplicates from before are left alone
-    assert {first, liked} <= kept  # a favourite is never removed
+    assert noted in kept and not {strata_new, condos_new} & kept  # the one with notes stays
+    assert old_condos in kept and old_strata not in kept  # tracked from before: the longest history
+    assert liked in kept and first not in kept  # the favourite stays
+    # what gave way is still offered as "View on", and the favourite carries over
+    assert {l["site"] for l in db.listing_links(noted)} == {"rew.ca", "strata.ca", "condos.ca"}
+    assert {l["site"] for l in db.listing_links(old_condos)} == {"condos.ca", "strata.ca"}
+
+
+def test_copies_of_one_home_merge_their_favourite_notes_comments_and_offers(temp_db):
+    from listingtracker import discussion
+    db = temp_db
+    ids = []
+    for url, site in (("https://condos.ca/oshawa/t/unit-406-E14167276", "condos.ca"),
+                      ("https://strata.ca/oshawa/t/unit-406", "strata.ca")):
+        lst = db.add_listing(url, site)
+        lst.mls_number, lst.address = "E14167276", "131 Taunton Rd E"
+        db.update_listing(lst)
+        ids.append(lst.id)
+    old, new = ids
+    with db._connect() as conn:
+        conn.execute("UPDATE listings SET date_added = datetime('now', '-30 days') WHERE id = ?", (old,))
+        conn.execute("UPDATE listings SET favorited = 1, user_notes = 'ask about fees' WHERE id = ?", (new,))
+        conn.execute("INSERT INTO listing_comments (listing_id, author_id, author, text, created) "
+                     "VALUES (?, 'p1', 'Alex', 'nice view', '2026-12-30')", (new,))
+        conn.execute("INSERT INTO offer_suggestions (listing_id, author_id, author, price, updated) "
+                     "VALUES (?, 'official', 'Alex', 255000, '2026-12-30')", (old,))
+        conn.execute("INSERT INTO offer_suggestions (listing_id, author_id, author, price, updated) "
+                     "VALUES (?, 'official', 'Alex', 250000, '2026-12-30')", (new,))
+        conn.commit()
+    db.merge_listing(new, old)
+    [kept] = [lst for lst in db.get_all_listings(active_only=False)]
+    assert kept.id == old and kept.favorited and kept.user_notes == "ask about fees"
+    with db._connect() as conn:
+        assert [r[0] for r in conn.execute("SELECT text FROM listing_comments WHERE listing_id = ?", (old,))] == ["nice view"]
+        assert [r[0] for r in conn.execute("SELECT price FROM offer_suggestions")] == [255000]  # the kept copy's stands
+    assert [l["site"] for l in db.listing_links(old)] == ["condos.ca", "strata.ca"]
 
 
 def test_condos_rentals_are_recognised():

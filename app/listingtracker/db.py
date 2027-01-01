@@ -763,14 +763,52 @@ def listings_with_mls(mls_number: str, other_than: int) -> list[dict]:
         return []
     with _connect() as conn:
         return [dict(r) for r in conn.execute(
-            "SELECT id, site, favorited, user_notes, date_added FROM listings WHERE mls_number = ? AND id != ? "
-            "ORDER BY id", (mls_number, other_than))]
+            "SELECT id, site, favorited, user_notes, date_added, "
+            "(SELECT count(*) FROM snapshots s WHERE s.listing_id = listings.id) AS snaps "
+            "FROM listings WHERE mls_number = ? AND id != ? ORDER BY id", (mls_number, other_than))]
 
 
 def replaceable(row: dict) -> bool:
     """A copy found in the last day that the user hasn't favourited or written on."""
     recent = (datetime.utcnow() - JUST_FOUND).isoformat()
     return not row["favorited"] and not (row["user_notes"] or "").strip() and (row["date_added"] or "") >= recent
+
+
+def keep_order(row: dict) -> tuple:
+    """Which copy of a home tracked more than once stays (the lowest): one tracked from before,
+    or favourited or written on, over one just found; then the one with the longest history (the
+    most checks); then the best site's (SITE_PREFERENCE); then the oldest. The favourite, notes,
+    comments and offers of the others carry over to it (_merge_listing)."""
+    return (replaceable(row), -(row.get("snaps") or 0), site_rank(row["site"]), row["id"])
+
+
+def _merge_listing(conn: sqlite3.Connection, from_id: int, to_id: int) -> None:
+    """A copy of the same home gives way to the kept one (the caller deletes it and commits): its
+    favourite, notes, comments and suggested offers carry over, and its page and the pages it knew
+    of on other sites become the kept copy's links. Its own history stays behind with it."""
+    gone = conn.execute("SELECT site, url, favorited, user_notes FROM listings WHERE id = ?", (from_id,)).fetchone()
+    kept = conn.execute("SELECT url, favorited, user_notes FROM listings WHERE id = ?", (to_id,)).fetchone()
+    if gone is None or kept is None:
+        return
+    notes = [n.strip() for n in (kept["user_notes"] or "", gone["user_notes"] or "") if n and n.strip()]
+    conn.execute("UPDATE listings SET favorited = ?, user_notes = ? WHERE id = ?",
+                 (1 if kept["favorited"] or gone["favorited"] else 0,
+                  "\n\n".join(dict.fromkeys(notes)), to_id))
+    conn.execute("UPDATE listing_comments SET listing_id = ? WHERE listing_id = ?", (to_id, from_id))
+    # an offer by the same person on both: the kept copy's stands
+    conn.execute("UPDATE OR IGNORE offer_suggestions SET listing_id = ? WHERE listing_id = ?", (to_id, from_id))
+    pages = [(r["site"], r["url"]) for r in conn.execute(
+        "SELECT site, url FROM listing_links WHERE listing_id = ?", (from_id,))] + [(gone["site"], gone["url"])]
+    conn.executemany("INSERT OR IGNORE INTO listing_links (listing_id, site, url) VALUES (?,?,?)",
+                     [(to_id, site, url) for site, url in pages if url != kept["url"]])
+
+
+def merge_listing(from_id: int, to_id: int) -> None:
+    """_merge_listing, then the copy that gave way is deleted."""
+    with _connect() as conn:
+        _merge_listing(conn, from_id, to_id)
+        _delete_listings(conn, [from_id])
+        conn.commit()
 
 
 def add_listing_link(listing_id: int, site: str, url: str) -> None:
@@ -906,23 +944,26 @@ def cleanup_bad_listings(after_fetch: bool = False) -> int:
             else:
                 seen_urls[norm] = r["id"]
 
-        # The same home just found on several sites (one MLS number): searches read several sites
-        # at once, so each can add it before the others are known. The best site's copy is kept
-        # (SITE_PREFERENCE), and copies just found give way to it; a favourite, a listing with
-        # notes, or one tracked from before is never removed.
+        # The same home tracked more than once (one MLS number): searches read several sites at
+        # once, so each can add it before the others are known, and a home could be found again
+        # on a better site after it was tracked. One copy stays (keep_order); the others give way
+        # to it, their favourite, notes, comments and offers carried over (_merge_listing).
         groups: dict[str, list[dict]] = {}
         for r in conn.execute(
-                "SELECT id, site, favorited, user_notes, date_added, mls_number FROM listings "
+                "SELECT id, site, favorited, user_notes, date_added, mls_number, "
+                "(SELECT count(*) FROM snapshots s WHERE s.listing_id = listings.id) AS snaps FROM listings "
                 "WHERE mls_number IN (SELECT mls_number FROM listings WHERE mls_number IS NOT NULL "
                 "AND mls_number != '' GROUP BY mls_number HAVING count(*) > 1)"):
             groups.setdefault(r["mls_number"], []).append(dict(r))
-        # nor is one someone has commented on or suggested an offer for
-        discussed = {r[0] for r in conn.execute(
-            "SELECT listing_id FROM listing_comments UNION SELECT listing_id FROM offer_suggestions")}
         for rows in groups.values():
-            best = min(rows, key=lambda r: (site_rank(r["site"]), r["id"]))
-            ids_to_delete.update(r["id"] for r in rows
-                                 if r is not best and replaceable(r) and r["id"] not in discussed)
+            rows = [r for r in rows if r["id"] not in ids_to_delete]
+            if len(rows) < 2:
+                continue
+            best = min(rows, key=keep_order)
+            for r in rows:
+                if r is not best:
+                    _merge_listing(conn, r["id"], best["id"])
+                    ids_to_delete.add(r["id"])
         ids = list(ids_to_delete)
         _delete_listings(conn, ids)
         # Normalize URLs on remaining listings
